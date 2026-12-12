@@ -1,46 +1,47 @@
-# Skill Router (`router/skill-router.js`)
+# Skill Router v3 (`~/.agents/scripts/skill-router.js`)
 
-The skill router eliminates upfront prompt bloat from loading 180+ skills while still activating the exact right skill(s) when a task needs them.
+The v3 skill router eliminates upfront static prompt bloat from loading 200+ skills across **Claude Code, Codex, OpenCode, and Antigravity**, while still activating the exact right skill(s) on demand.
+
+- **Canonical router:** `router/skill-router.js` -> installed to `~/.agents/scripts/skill-router.js`
+- **Compatibility shim:** `hooks/claude/skill-router.js` -> installed to `~/.claude/hooks/skill-router.js` (delegates directly to `~/.agents/scripts/skill-router.js` so Codex `hooks.json` and legacy paths keep working)
 
 ## How It Works
 
-`router/skill-router.js` reads only the first 4 KB (`YAML` frontmatter `name` and `description`) of each `SKILL.md` in `~/.agents/skills`, taking ~30 ms with zero LLM calls, and selects at most `MAX = 3` skills across three priority tiers:
+`skill-router.js` caches parsed frontmatter (`name`, `description`) and `SKILL.md` body sizes in `os.tmpdir()/agent-skill-router/index-v3.json` (keyed by skill count, max mtime, and directory list hash), and selects at most **`MAX = 2`** non-conflicting skills per prompt:
 
-1. **Explicit mention:**
-   - Hyphenated skill names mentioned verbatim (e.g. `safe-refactor`, `caveman-compress`).
-   - Single-word skill names written as `<name> skill` or `skill <name>`.
-2. **Ordered regex rules (`RULES`):**
-   - Hand-tuned regex patterns matching everyday phrasing that formal skill descriptions miss (e.g. "flaky login" -> `diagnosing-bugs`, "my CLAUDE.md is too long" -> `caveman-compress`, "stress-test my plan" -> `grilling`).
-3. **BM25 lexical scoring + `AUTO_INTENT` gates:**
-   - Stems tokens, strips ~100 generic stopwords (`use`, `build`, `fix`, `file`, `api`, etc.), and weights skill-name tokens 3x (2x extra boost for rare distinctive name terms shared by `<= 2` skills).
-   - Requires `score >= 7` and either `>= 2` distinct term hits or a distinctive name hit.
-   - Broad-risk skills in `AUTO_INTENT` (e.g. `analyze-data-quality`, `full-output-enforcement`, `repomix`) must also pass a strict intent regex to prevent false triggers.
+1. **Prompt sanitization & fast exits:**
+   - Strips fenced code blocks, long inline code, stack-trace lines, URLs, and negated action phrases (`"don't refactor"`, `"skip docker"`, etc.) before matching.
+   - Ignores slash commands (`/...`), pure definitional questions (`isPureQuestion`, e.g. `"what is kubernetes"`), and everyday coding prompts with **0 tokens** injected.
+2. **Explicit mention + weighted symptom rules (`RULES`):**
+   - Hyphenated skill names mentioned verbatim or `<name> skill` / `skill <name>`.
+   - Weighted regex rules tailored to real engineering symptoms (Postgres slow queries, CORS/502/TLS, circuit breakers, goroutine leaks, WCAG accessibility, OWASP/Strix, etc.).
+3. **Hardened BM25 + `AUTO_INTENT` gates + Workspace repo boosts:**
+   - Stems tokens, strips generic stopwords, weights skill names 3x, penalizes oversized bodies (`> 25 KB`), and requires strict intent patterns (`AUTO_INTENT`) for fuzzy BM25 hits.
+   - Inspects the active working directory (`--cwd`) for project markers (`go.mod`, `Cargo.toml`, `pyproject.toml`, `package.json`, `Dockerfile`, `.github/workflows`, etc.) to break ties toward the repo's real stack.
+4. **Conflict-group deduplication & slot-2 gating (`CONFLICT_GROUPS`):**
+   - Ensures overlapping skills (e.g. multiple UI taste skills, multiple review skills, multiple security pentest skills) never take both slots.
+   - Gates slot #2 on confidence and size so weak secondary rules do not piggyback onto strong primary matches.
 
-### Zero-Token Guarantees
+### Per-Session Deduplication
 
-- **Trivial / everyday prompts stay silent:** Prompts like `"fix typo in README"`, `"explain this error message"`, or slash commands (`/...`) output **nothing** (0 tokens injected).
-- **Per-session deduplication:** When `session_id` is passed via hook stdin JSON, previously hinted skills are recorded in `os.tmpdir()/claude-skill-router/<session_id>.json` so each skill is hinted at most once per session.
-- **Codex-only / hook-managed filter (`SKIP`):** Never wastes Claude hint slots on skills managed directly by Codex (`imagegen`, `figma-*`, `documents`, `pdf`, etc.) or session-level mode flags (`caveman`, `ponytail`, `i-have-adhd`).
+Routed skills are deduplicated per `(host, sessionId)` under `os.tmpdir()/agent-skill-router/sessions/` with automatic 24-hour TTL pruning, so each skill is hinted at most once per conversation.
 
-## Usage Across Tools
+## Native Integration Across All 4 Harnesses
 
-- **Claude Code:** Configured automatically via `UserPromptSubmit` hook in `~/.claude/settings.json`.
-- **Codex:** Configured automatically via `UserPromptSubmit` hook in `~/.codex/hooks.json`.
-- **T3 Code, OpenCode, Antigravity, or scripts:** Instructed in `rules/AGENTS.md` to run on non-trivial tasks:
-  ```bash
-  node ~/.claude/hooks/skill-router.js --query "your task description"
-  ```
-  It prints tab-separated `<skill>\t<score|rule>\t<path-to-SKILL.md>` so the agent reads only the matched `SKILL.md` file(s).
+- **Claude Code (`UserPromptSubmit`):** `node "~/.agents/scripts/skill-router.js" --claude`
+- **Codex (`UserPromptSubmit`):** `~/.claude/hooks/skill-router.js` shim
+- **Antigravity (`PreInvocation` via `dev-efficiency` plugin):** `node ~/.agents/scripts/skill-router.js --antigravity` (emits `injectSteps` on `invocationNum === 0`)
+- **OpenCode (`hooks/opencode/skill-router.ts`):** `chat.message` runs `--json --host opencode --session <id> --cwd <dir> --query <prompt>`
+- **Manual / CLI query:** `node ~/.agents/scripts/skill-router.js --query "your task description"` (add `--explain` to inspect candidate scores, rule weights, BM25 scores, and repo boosts)
 
-## Testing & Extending
-
-Run the built-in regression test suite (~30 assertions covering rules, BM25 hits, false-positive exclusions, and trivial prompts):
+## Testing & Auditing
 
 ```bash
-node ~/.claude/hooks/skill-router.js --test
+node ~/.agents/scripts/skill-router.js --test    # Regression suite across rules, BM25, repo boosts, conflict groups, and Antigravity format
+node ~/.agents/scripts/skill-router.js --audit   # Validates frontmatter integrity across all 202+ active skills
 ```
 
 When adding a new skill to `~/.agents/skills/<name>/SKILL.md`:
-1. Keep its YAML `description` focused on distinctive keywords.
-2. Add a rule in `RULES` only if everyday prompts phrase the task without those keywords.
-3. Re-run `link-agents.ps1` (Windows) or `link-agents.sh` (macOS/Linux) and `node ~/.claude/hooks/skill-router.js --test`.
+1. Keep YAML frontmatter concise (`<= 500` chars) with distinctive domain keywords.
+2. Add an `AUTO_INTENT` gate and/or weighted `RULES` / `CONFLICT_GROUPS` entry if appropriate.
+3. Re-run `pwsh -File ~/.agents/link-agents.ps1` (Windows) or `bash ~/.agents/link-agents.sh` (macOS/Linux), which also syncs Claude `skillOverrides`, Codex `# BEGIN MANAGED SKILLS`, and runs `--audit`.

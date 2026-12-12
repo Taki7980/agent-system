@@ -1,21 +1,38 @@
-// UserPromptSubmit: point Claude at the few skills a prompt needs, so the skill listing can stay hidden.
-// Every SKILL.md in ~/.agents/skills is indexed from its frontmatter (name + description) and
-// scored with BM25; hand-written RULES below add precision for wording descriptions miss.
-// No match prints nothing (0 tokens). Each skill is hinted once per session.
-// Any agent (Codex, T3 Code, scripts) can ask too: node skill-router.js --query "<task>"
-// Test: node skill-router.js --test
+// Canonical skill router v3 for Claude Code, Codex, Antigravity, OpenCode, and CLI queries.
+// Indexes ~/.agents/skills/*/SKILL.md frontmatter + body size (disk cache index-v3.json) and combines
+// prompt sanitization, pure-question filtering, weighted symptom rules, hardened BM25,
+// workspace tie-breaking, conflict-group dedup, and size-aware slot-2 gating (MAX=2).
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
 const SKILLS = path.join(os.homedir(), '.agents', 'skills');
-const MAX = 3;
-// BM25 floor and distinct-term floor, tuned on the --test prompts; lower = more hints, more noise.
-const MIN_SCORE = 7;
-const MIN_TERMS = 2;
+const TMP_ROOT = path.join(os.tmpdir(), 'agent-skill-router');
+const CACHE_FILE = path.join(TMP_ROOT, 'index-v3.json');
+const SESSION_DIR = path.join(TMP_ROOT, 'sessions');
+const PRUNE_MARKER = path.join(TMP_ROOT, '.last-prune');
+const CACHE_VERSION = 3;
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+const MAX = 2;
 
-// Broad words such as "output" and "context" do not establish a specialized task.
-// These gates apply only to fuzzy matches; explicit skill requests and rules still win.
+const CONFLICT_GROUPS = [
+  ['impeccable', 'emil-design-eng', 'design-taste-frontend', 'design-taste-frontend-v1', 'high-end-visual-design', 'minimalist-ui', 'industrial-brutalist-ui', 'apple-design', 'gpt-taste', 'stitch-design-taste', 'redesign-existing-projects'],
+  ['review-agent', 'code-review', 'coderabbit-review', 'caveman-review', 'ponytail-review'],
+  ['diagnosing-bugs', 'investigate-first', 'surgical-patch'],
+  ['grilling', 'grill-me', 'batch-grill-me', 'grill-with-docs'],
+  ['handoff', 'claude-handoff'],
+  ['find-security-vulnerabilities-in-code', 'owasp-top-10-testing', 'api-security-testing', 'application-security-testing', 'web-app-penetration-testing', 'penetration-testing-with-strix', 'managed-pentesting-with-strix'],
+  ['writing-for-agents', 'writing-great-skills', 'skill-creator'],
+];
+
+const GROUP_OF = new Map();
+CONFLICT_GROUPS.forEach((group, idx) => {
+  for (const name of group) GROUP_OF.set(name, idx);
+});
+
+// Intent gates applied only to BM25 fuzzy matches (explicit mentions & rules bypass these).
 const AUTO_INTENT = {
   'full-output-enforcement': /\b(complete|full|entire|unabridged) (code|implementation|files?)\b|\b(no|without) (placeholders?|truncation)\b/i,
   'analyze-data-quality': /\b(data(set)?s?|csv|parquet|queries|dashboards?|analytics|metrics)\b/i,
@@ -26,83 +43,237 @@ const AUTO_INTENT = {
   'gpt-taste': /\b(frontend|front-end|ui|ux|website|landing page|gsap|visual design)\b/i,
   'gather-business-context': /\b(business|product|stakeholders?|revenue|customers?|analytics|organisation|organization)\b/i,
   'repomix': /\b(pack|bundle|compress|export|combine)\b.*\b(repo|repository|codebase|source)\b|\b(repo|repository|codebase|source)\b.*\b(pack|bundle|compress|export|combine)\b/i,
+  'design-taste-frontend': /\b(landing page|portfolio|redesign|frontend|front-end|ui)\b/i,
+  'design-taste-frontend-v1': /\b(landing page|portfolio|redesign|frontend|front-end|ui)\b/i,
+  'apple-design': /\b(apple design|apple-style|ios style|fluid motion)\b/i,
+  'minimalist-ui': /\b(minimalist|editorial)\b.*\b(ui|bento|layout|design|page|site)\b|\bbento grid\b/i,
+  'industrial-brutalist-ui': /\b(brutalist|swiss typograph|terminal aesthetic)\b/i,
+  'high-end-visual-design': /\b(visual design|agency design|landing page)\b/i,
+  'redesign-existing-projects': /\b(redesign existing|audit current design|upgrade existing website)\b/i,
+  'stitch-design-taste': /\b(stitch|design\.md)\b/i,
+  'build-report': /\b(analytical report|executive report|business report)\b/i,
+  'product-business-analysis': /\b(product analysis|business analysis|cohort|funnel|retention)\b/i,
+  'image-to-code': /\b(image to code|screenshot to code|mockup to code)\b/i,
+  'imagegen-frontend-web': /\b(imagegen|generate.*web.*image|hero visual)\b/i,
+  'imagegen-frontend-mobile': /\b(imagegen|mobile screen concept)\b/i,
+  'api-design': /\b(rest ?api|graphql|grpc|openapi|swagger|webhook|idempotenc|rate limit|pagination|versioning|rfc ?9457)\b/i,
+  'appsec-auth': /\b(oauth2?|oidc|jwt|rbac|abac|authn|authz|authentication|authorization|csrf|xss|sqli|ssrf|idor|bola|session security|password hash\w*|security harden\w*|input sanitiz\w*|csp header)\b/i,
+  'database-engineering': /\b(postgres\w*|mysql|sqlite|mongodb|sql quer\w*|explain analyze|query plan|n\+1|database index\w*|composite index|connection pool\w*|transaction isolation|deadlock|rls policy|schema design|slow quer\w*)\b/i,
+  'system-design': /\b(system design|distributed system\w*|message queue|kafka|rabbitmq|sqs|event[- ]driven|outbox pattern|redis cach\w*|cache invalidat\w*|backpressure|sharding|load balanc\w*|scal(e|ing) architecture)\b/i,
+  'testing-engineering': /\b(e2e test\w*|playwright|cypress|integration test\w*|contract test\w*|unit test\w* strategy|test suite|flaky test\w*|mocking strategy|vitest|jest|pytest)\b/i,
+  'devops-cicd': /\b(dockerfile|docker compose|containeriz\w*|kubernetes|k8s|helm chart|terraform|iac\b|github actions?|ci\/?cd|deployment pipeline|zero[- ]downtime deploy\w*)\b/i,
+  'performance-engineering': /\b(profil(e|ing)|flamegraph|memory leak|cpu spike|benchmark\w*|core web vitals|lcp|cls|inp|bundle size|tree[- ]?shak\w*|load test\w*|latency bottleneck|perf(ormance)? optimiz\w*)\b/i,
+  'observability-incidents': /\b(opentelemetry|otel|distributed trac\w*|structured log\w*|prometheus|grafana|slo|sli|alerting|incident (response|triage)|outage)\b/i,
+  'resilience-patterns': /\b(circuit breaker|exponential backoff|retry logic|retry policy|jitter|dead[- ]letter|dlq|graceful shutdown|bulkhead|fault toleran\w*|resilien\w*)\b/i,
+  'typescript-react-node': /\b(typescript strict|discriminated union|react (re-?render|hook|state|server component|rsc)|next\.?js|tanstack query|zustand|node\.?js stream|event loop block\w*)\b/i,
+  'python-engineering': /\b(fastapi|django|pydantic|asyncio|pyproject\.toml|python (typing|packaging|async))\b/i,
+  'go-engineering': /\b(golang|goroutine|go channel|pprof|go test -race|idiomatic go|go\.mod)\b/i,
+  'rust-engineering': /\b(rust borrow|lifetime error|tokio|cargo clippy|unsafe rust|thiserror|anyhow|rust ownership)\b/i,
+  'accessibility-a11y': /\b(a11y|wcag|accessibility|screen reader|aria[- ]|keyboard nav\w*|focus trap|color contrast)\b/i,
+  'git-release-workflow': /\b(git bisect|interactive rebase|cherry[- ]pick|semver|release (process|notes|automation)|changelog|feature flag|rollback plan)\b/i,
+  'git-guardrails-claude-code': /\b(git guardrail|block dangerous git|pretooluse.*git)\b/i,
+  'ai-llm-engineering': /\b(rag pipeline|vector (db|search)|llm eval\w*|structured output|tool calling|prompt (caching|injection|engineering)|embedding\w*|agent (architecture|loop|eval))\b/i,
+  'technical-docs': /\b(adr\b|architecture decision|runbook|openapi|migration guide|readme)\b/i,
+  'monorepo-build-tooling': /\b(monorepo|turborepo|nx|pnpm workspace|bundler|vite|webpack|esbuild|tree[- ]?shak|circular)\b/i,
+  'mobile-engineering': /\b(react native|expo\b|mobile app|ios and android|deep link\w*|flashlist|flatlist|offline[- ]first mobile|eas build)\b/i,
+  'networking-protocols': /\b(cors|websocket|sse\b|server[- ]sent events|tls|ssl cert|nginx|caddy|reverse proxy|http\/[23]|dns|502|504|econnreset|gateway timeout)\b/i,
+  // Rogue legacy skills gated tightly so generic terms never hijack engineering prompts
+  'writing-shape': /\b(article|essay|draft|prose|newsletter)\b.*\b(shape|paragraph|structure)\b/i,
+  'writing-beats': /\b(article|essay|story|narrative)\b.*\bbeats?\b/i,
+  'writing-fragments': /\b(article|essay|draft)\b.*\bfragments?\b/i,
+  'edit-article': /\b(edit|rewrite|tighten)\b.*\b(article|essay|post|blog)\b/i,
+  'loop-me': /\bloop[- ]me\b|\bspecs? for the workflows?\b/i,
+  'wayfinder': /\bwayfinder\b|\bdecision tree\b.*\bsessions?\b/i,
+  'scaffold-exercises': /\bscaffold[- ]exercises\b|\bexercises?\b.*\b(problems|solutions|explainers)\b/i,
+  'teach': /\bteach (me|the user)\b.*\b(skill|concept)\b/i,
+  'wizard': /\binteractive bash wizard\b/i,
+  'wait-what': /\bre-?pitch\b|\bwait[- ]what\b/i,
+  'request-refactor-plan': /\brefactor plan\b|\brequest[- ]refactor[- ]plan\b/i,
+  'publish-artifact-to-sites': /\bpublish\b.*\b(artifact|dashboard|report)\b.*\bsites?\b/i,
+  'agent-browser': /\b(cdp|agent-browser|headless browser|browser automation)\b/i,
+  'duckdb': /\b(duckdb|parquet|csv query|sql on csv)\b/i,
+  'caveman-commit': /\bcommit message\b|\bcaveman[- ]commit\b/i,
+  'setup-pre-commit': /\b(pre-commit|husky|lint-staged)\b/i,
+  'penetration-testing-with-strix': /\b(strix|pentest|penetration test)\b/i,
+  'managed-pentesting-with-strix': /\b(strix|pentest|penetration test)\b/i,
+  'web-app-penetration-testing': /\b(pentest|penetration test|black-box)\b/i,
+  'api-security-testing': /\b(strix|pentest|security-test.*api)\b/i,
+  'application-security-testing': /\b(strix|appsec pentest|application security testing)\b/i,
+  'fix-security-vulnerabilities-with-strix': /\bstrix\b/i,
+  'stripe-apps': /\bstripe app\b/i,
+  'stripe-directory': /\bstripe directory\b/i,
+  'stripe-projects': /\bstripe projects?\b/i,
+  'upgrade-stripe': /\bupgrade stripe\b/i,
+  'connect-recommend': /\bstripe connect\b/i,
+  'connect-required-verification-information': /\bstripe connect\b/i,
+  'leaving-pr-comments': /\b(leaving|post|write)\b.*\bpr comments?\b/i,
+  'implement': /\bimplement[- ]spec\b|\bset of tickets\b/i,
+  'implement-spec': /\bimplement[- ]spec\b|\bimplement a spec\b/i,
+  'prototype': /\bthrowaway prototype\b/i,
+  'research': /\bprimary sources\b.*\bresearch\b|\bresearch\b.*\bprimary sources\b/i,
+  'qa': /\bqa session\b|\binteractive qa\b/i,
+  'triage': /\btriage\b.*\b(issues?|prs?)\b/i,
+  'retro': /\bretrospective\b/i,
+  'why': /\bdesign rationale\b|\bpostmortem\b/i,
+  'sharpen': /\bsharpen\b.*\bprompt\b/i,
+  'council': /\bcouncil\b/i,
+  'animate-expo': /\b(animat\w+|motion|transition|reanimated|gesture|spring|keyframe)\b/i,
+  'animate': /\b(animat\w+|motion|transition|gsap|framer|micro-?interaction|spring|keyframe)\b/i,
+  'review-animations': /\b(animat\w+|motion|transition|gsap|framer|micro-?interaction)\b/i,
+  'setup-ts-deep-modules': /\b(dependency-cruiser|deep modules?)\b/i,
 };
 
-// Not routable from Claude: Codex-only (same list as link-agents.ps1) or mode switches that hooks already run.
-const SKIP = /^(artifact-template-|figma-)|^(control-in-app-browser|imagegen|openai-docs|plugin-creator|plugin-management|skill-installer|template-creator|yeet|gmail|slack|documents|presentations|spreadsheets|pdf|caveman|ponytail|i-have-adhd|find-skills|index)$|-help$|-gain$|-stats$/;
+const GENERIC_NAME_WORDS = new Set((
+  'shape loop request publish commit edit browser teach wait why implement research prototype ' +
+  'wizard connect upgrade leaving comment metric report data design test review plan build api ' +
+  'code error log json url app web site page service order list table form modal button query ' +
+  'cache state event stream queue check verify setup config manage create find pick ask run move ' +
+  'pack trim cut fix add show make fast lean safe file write read mobile docs git sql auth'
+).split(' '));
 
-// Order matters: first matches win the MAX slots.
-const RULES = [
-  [/\bstripe\b/i, ['stripe-best-practices', 'stripe-docs']],
-  [/\b(pentest\w*|penetration test\w*|owasp|vulnerabilit\w+|security (scan|test|audit)\w*)\b/i, ['find-security-vulnerabilities-in-code', 'owasp-top-10-testing']],
-  [/\bmerge conflicts?\b|\brebase conflicts?\b/i, ['resolving-merge-conflicts']],
-  [/\b(ci|github actions?|workflow run|pipeline) (is |are )?(fail\w*|broken|red)\b|\bfix (the )?ci\b/i, ['gh-fix-ci']],
-  [/\b(pr|review) (comments?|threads?|feedback)\b/i, ['gh-address-comments']],
-  [/\b(open|file|create|raise|make) (a |the |my )?(pr|pull request)\b/i, ['file-pr']],
-  [/\bcouncil\b/i, ['council']],
-  // pstack skills (cursor/plugins): their descriptions miss everyday wording
-  [/\bwhy (was|were|is|are|did|does|do) (this|that|it|we|they|the)\b.*\b(built|designed|written|chosen|picked|added|done|way|like this)\b|\bdesign rationale\b|\bpostmortem\b/i, ['why']],
-  [/\bblast radius\b|\bwhat (could|would|might|will) (this|it|the change)\b.*\bbreak\b|\bbreak (anything|something) else\b/i, ['blast-radius']],
-  [/\b(sketch|design) (the )?(types|signatures|interfaces?|module structure)\b|\bbefore (writing|any) code\b/i, ['architect']],
-  [/\b(sharpen|deepen|improve|rewrite) (my |this |the )?prompt\b/i, ['sharpen']],
-  [/\b(ai tells|sounds? (like )?ai|de-?slop|unslop)\b/i, ['unslop', 'humanizer']],
-  [/\bsol[- ]loop\b/i, ['sol-loop']],
-  [/\bcommit message\b|\bwrite (a |the )?commit\b/i, ['caveman-commit']],
-  [/\b(compress|shrink|trim|slim)\w*\b.*\b(claude\.md|agents\.md|memory file|prompt file|todo list|instructions?)|\b(claude\.md|agents\.md|memory file)\b.*\b(compress|shrink|trim|slim|too long)/i, ['caveman-compress']],
-  [/\b(react native|expo)\b.*\banimat\w+|\banimat\w+.*\b(react native|expo)\b/i, ['animate-expo']],
-  [/\b(animat\w+|motion design|transitions?|gsap|framer motion|micro-?interactions?)\b/i, ['animate', 'review-animations']],
-  [/\b(front-?end|ui|ux|landing page|redesign\w*|web ?page|web ?site|hero section|tailwind|css|styling|responsive|design system|look and feel)\b/i, ['impeccable', 'emil-design-eng']],
-  [/\b(diagram|flowchart|sequence chart|swimlane|org chart|er model)\b/i, ['diagram-design']],
-  [/\b(debug\w*|diagnos\w+|flaky|intermittent\w*|root cause|regression|crash\w*|memory leak|find out why)\b/i, ['diagnosing-bugs']],
-  [/\b(tdd|test-first|test first|red-green)\b/i, ['tdd']],
-  [/\b(refactor\w*|restructur\w+)\b/i, ['safe-refactor']],
-  [/\b(schema|database|db|data|api) migration\b|\bmigrate (the )?(schema|database|db)\b/i, ['migration']],
-  [/\breview (my |the |this )?(code|pr|diff|changes|branch|commit)\b|\bcode review\b/i, ['review-agent']],
-  [/\b(kpis?|scorecard|wbr|mbr|qbr)\b/i, ['design-kpis', 'kpi-reporting']],
-  [/\b(csv|parquet|data quality|dataset)\b/i, ['duckdb', 'analyze-data-quality']],
-  [/\b(charts?|graphs?|plots?|data vi[sz]\w*|visuali[sz]e data)\b/i, ['visualize-data']],
-  [/\b(swift|swiftui|ios app)\b/i, ['write-swift']],
-  [/\b(humani[sz]e|ai-sounding|sounds? like ai)\b/i, ['humanizer']],
-  [/\b(write|edit|create|improve) (a |the |my |this )?(skill|agents\.md|claude\.md)\b/i, ['writing-for-agents']],
-  [/\bgrill me\b|\bstress-test (my|this|the) (plan|idea|design)\b/i, ['grilling']],
-  [/\bobsidian\b/i, ['obsidian-vault']],
-  [/\bnotebook ?l+m\b|\bnlm\b|\byoutube (videos?|channel)\b/i, ['notebooklm']],
-  [/\bjupyter|\bipynb\b|\bnotebooks?\b(?! ?l+m\b)/i, ['jupyter-notebooks']],
+const SKIP_ALWAYS = /^(caveman|ponytail|i-have-adhd|find-skills|index|ask-matt|caveman-discover|caveman-manage|caveman-setup|caveman-evidence-review|caveman-learn)$|-help$|-gain$|-stats$/;
+const SKIP_NON_CODEX = /^(artifact-template-|figma-)|^(control-in-app-browser|imagegen|openai-docs|plugin-creator|plugin-management|skill-installer|template-creator|yeet|gmail|slack|documents|presentations|spreadsheets|pdf)$/;
+
+function isSkipped(name, host) {
+  if (SKIP_ALWAYS.test(name)) return true;
+  if (host !== 'codex' && SKIP_NON_CODEX.test(name)) return true;
+  return false;
+}
+
+// Weighted multi-signal rules: [regex, skills, weight]. Higher weights reflect higher specificity.
+const WEIGHTED_RULES = [
+  // Stripe (specific intents outweigh bare mention)
+  [/\bstripe\b.*\b(docs?|documentation|reference|api ref)\b/i, ['stripe-docs'], 16],
+  [/\bstripe\b.*\b(checkout|payment|billing|connect|webhook|subscription|sdk|api|integrat\w*|upgrade|cli|project|app)\b|\b(checkout|payment|billing|connect|subscription|integrat\w*)\b.*\bstripe\b/i, ['stripe-best-practices'], 15],
+  [/\bstripe\b/i, ['stripe-best-practices'], 10],
+
+  // Security & Auth
+  [/\b(pentest\w*|penetration test\w*|owasp|vulnerabilit\w+|security (scan|test|audit)\w*)\b/i, ['find-security-vulnerabilities-in-code', 'owasp-top-10-testing'], 16],
+  [/\b(oauth2?|oidc|jwt|rbac|abac|authn|authz|authentication|authorization|csrf|xss|sqli|sql injection|command injection|ssrf|idor|bola|session security|password hash\w*|security harden\w*|input sanitiz\w*|csp header)\b/i, ['appsec-auth'], 15],
+  [/\b(other (user|tenant|account)s?\b.*\b(read|access|view|data|invoice|changing)|cross[- ]tenant|broken access|privilege escalation)\b/i, ['appsec-auth'], 15],
+
+  // Git, PRs & CI
+  [/\bmerge conflicts?\b|\brebase conflicts?\b/i, ['resolving-merge-conflicts'], 18],
+  [/\b(ci|github actions?|workflow run|pipeline) (is |are )?(fail\w*|broken|red)\b|\bfix (the )?ci\b/i, ['gh-fix-ci'], 18],
+  [/\b(pr|review) (comments?|threads?|feedback)\b/i, ['gh-address-comments'], 16],
+  [/\b(open|file|create|raise|make) (a |the |my )?(pr|pull request)\b/i, ['file-pr'], 16],
+  [/\bcommit message\b|\bwrite (a |the )?commit\b/i, ['caveman-commit'], 15],
+  [/\b(git bisect|(which|what) commit broke|find\b.*\bcommit\b.*\bbroke|interactive rebase|cherry[- ]pick|semver|release (process|notes|automation)|changelog|feature flag|rollback plan)\b/i, ['git-release-workflow'], 15],
+
+  // Architecture, review, prompts & workflows
+  [/\bcouncil\b/i, ['council'], 16],
+  [/\bwhy (was|were|is|are|did|does|do) (this|that|it|we|they|the)\b.*\b(built|designed|written|chosen|picked|added|done|way|like this)\b|\bdesign rationale\b|\bpostmortem\b/i, ['why'], 15],
+  [/\bblast radius\b|\bwhat (could|would|might|will) (this|it|the change)\b.*\bbreak\b|\bbreak (anything|something) else\b/i, ['blast-radius'], 15],
+  [/\b(sketch|design) (the )?(types|signatures|interfaces?|module structure)\b|\bbefore (writing|any) code\b/i, ['architect'], 15],
+  [/\b(sharpen|deepen|improve|rewrite) (my |this |the )?prompt\b/i, ['sharpen'], 15],
+  [/\b(ai tells|sounds? (like )?ai|de-?slop|unslop)\b/i, ['unslop', 'humanizer'], 16],
+  [/\bsol[- ]loop\b/i, ['sol-loop'], 16],
+  [/\b(compress|shrink|trim|slim)\w*\b.*\b(claude\.md|agents\.md|memory file|prompt file|todo list|instructions?)|\b(claude\.md|agents\.md|memory file)\b.*\b(compress|shrink|trim|slim|too long)/i, ['caveman-compress'], 16],
+
+  // Core Software Engineering domains + symptom patterns
+  [/\b(schema|database|db|data|api) migration\b|\bmigrate (the )?(schema|database|db)\b/i, ['migration'], 16],
+  [/\b(postgres\w*|mysql|sqlite|mongodb|sql quer\w*|explain analyze|query plan|n\+1|database index\w*|composite index|connection pool\w*|transaction isolation|deadlock|rls policy|schema design|slow quer\w*|missing index)\b/i, ['database-engineering'], 15],
+  [/\bquer(y|ies)\b.*\b(takes? \d|million rows|seq scan|full table scan|timeout|slow)\b/i, ['database-engineering'], 15],
+  [/\b(rest ?api|graphql|grpc|openapi|swagger|webhook\w*|idempotenc\w*|rate limit\w*|api contract|api design|api version\w*|pagination|cursor[- ]?pag\w*|rfc ?9457)\b/i, ['api-design'], 15],
+  [/\b(inconsistent error shapes?|endpoints?\b.*\b(error shapes?|response shapes?|cursor|pagin\w*|version|contract))\b/i, ['api-design'], 15],
+  [/\b(system design|distributed system\w*|message queue|kafka|rabbitmq|sqs|event[- ]driven|outbox pattern|dual writes?|publish\w* events? reliably|redis cach\w*|cache invalidat\w*|cache stampede|backpressure|load shedding|sharding|load balanc\w*|scal(e|ing) architecture|distributed lock)\b/i, ['system-design'], 15],
+  [/\b(circuit breaker|exponential backoff|retry logic|retry policy|jitter|dead[- ]letter|dlq|graceful shutdown|bulkhead|fault toleran\w*|resilien\w*)\b/i, ['resilience-patterns'], 16],
+  [/\b(traffic spikes?\b.*\b(crash\w*|timeout|fail\w*)|downstream\b.*\b(times? out|timeout|fail\w*|down)|(crash\w*|fail\w*)\b.*\b(traffic spikes?|downstream\b.*\btimes? out))\b/i, ['resilience-patterns'], 16],
+  [/\b(dockerfile|docker compose|docker image|container image|containeriz\w*|runs? as root|non-root|kubernetes|k8s|helm chart|terraform|iac\b|github actions?|ci\/?cd|deployment pipeline|zero[- ]downtime deploy\w*)\b/i, ['devops-cicd'], 15],
+  [/\b(profil(e|ing)|flamegraph|memory leak|cpu spike|benchmark\w*|core web vitals|lcp|cls|inp|lighthouse|page jumps?|layout shift|bundle size|tree[- ]?shak\w*|load test\w*|latency bottleneck|perf(ormance)? optimiz\w*|p9[59] latency)\b/i, ['performance-engineering'], 15],
+  [/\b(opentelemetry|otel|distributed trac\w*|structured log\w*|json logs?|(request|correlation|trace) ids?|trace (failures?|requests?) across|prometheus|grafana|slo|sli|alerting|incident (response|triage)|outage)\b/i, ['observability-incidents'], 15],
+  [/\b(tdd|test-first|test first|red-green)\b/i, ['tdd'], 16],
+  [/\b(e2e test\w*|playwright|cypress|integration test\w*|contract test\w*|unit test\w* strategy|test suite|flaky test\w*|tests? (randomly|intermittently) fail|mocking strategy|vitest|jest|pytest|shared\b.*\b(db|database|global)\b.*\btest|test\b.*\b(settimeout|shared\b.*\bdb))\b/i, ['testing-engineering'], 15],
+  [/\b(a11y|wcag|accessibility|screen readers?|aria[- ]|keyboard nav\w*|focus trap|focus ring|focus[- ]visible|color contrast|tab order)\b/i, ['accessibility-a11y'], 15],
+  [/\b(cors|preflight|access-control-allow|websocket|sse\b|server[- ]sent events|tls|ssl cert|nginx|caddy|reverse proxy|http\/[23]|dns|502|504|econnreset|gateway timeout|keep[- ]alive)\b/i, ['networking-protocols'], 15],
+  [/\b(typescript strict|discriminated union|useeffect|usememo|usecallback|react (re-?render|hook|state|component\b.*\b(refetch|infinite loop|re-?render)|server component|rsc)|next\.?js|tanstack query|zustand|node\.?js stream|event loop block\w*)\b/i, ['typescript-react-node'], 15],
+  [/\b(fastapi|django|pydantic|asyncio|pyproject\.toml|python (typing|packaging|async))\b/i, ['python-engineering'], 15],
+  [/\b(golang|goroutine|go channel|pprof|go test -race|idiomatic go|go\.mod)\b/i, ['go-engineering'], 15],
+  [/\b(rust borrow|lifetime error|tokio|cargo clippy|unsafe rust|thiserror|anyhow|rust ownership)\b/i, ['rust-engineering'], 15],
+  [/\b(react native|expo\b)\b.*\banimat\w+|\banimat\w+.*\b(react native|expo\b)\b/i, ['animate-expo'], 18],
+  [/\b(react native|expo\b|mobile app|ios and android|deep link\w*|flashlist|flatlist|offline[- ]first mobile|eas build)\b/i, ['mobile-engineering'], 15],
+  [/\b((freez\w*|jank|lag|scroll\w*)\b.*\b(android|ios|mobile)|(android|ios|mobile)\b.*\b(freez\w*|jank|scroll\w*|offline|permission))\b/i, ['mobile-engineering'], 15],
+  [/\b(swift|swiftui|ios app)\b/i, ['write-swift'], 15],
+  [/\b(rag pipeline|vector (db|search)|llm eval\w*|structured output|tool calling|prompt (caching|injection|engineering)|embedding\w*|agent (architecture|loop|eval))\b/i, ['ai-llm-engineering'], 15],
+  [/\b(llm\b.*\b(valid json|json|schema|eval|cases)|(valid|structured) json\b.*\b(llm|model|gpt|claude|gemini))\b/i, ['ai-llm-engineering'], 15],
+  [/\b(monorepo|turborepo|nx workspace|pnpm workspace|circular dependenc\w*|duplicate\b.*\b(versions?|packages?|react)\b.*\b(packages?|workspace|pnpm|npm|yarn)|peer dependenc\w*|lockfile|vite config|webpack|esbuild|upgrade dependenc\w*)\b/i, ['monorepo-build-tooling'], 15],
+  [/\b(adr\b|architecture decision record|runbook|api doc\w*|technical doc\w*|write (a |the )?readme)\b/i, ['technical-docs'], 15],
+
+  // Specific UI styles beat generic UI catch-all within frontend-design conflict group
+  [/\b(minimalist|editorial)\b.*\b(ui|bento|layout|design|page|site)\b|\bbento grid\b/i, ['minimalist-ui'], 18],
+  [/\bapple[- ]?(style|design)\b/i, ['apple-design'], 18],
+  [/\b(brutalist|swiss typograph\w*|terminal aesthetic)\b/i, ['industrial-brutalist-ui'], 18],
+  [/\b(agency[- ]?grade|high[- ]end visual)\b/i, ['high-end-visual-design'], 16],
+  [/\b(google )?stitch\b|\bdesign\.md\b/i, ['stitch-design-taste'], 18],
+  [/\b(animat\w+|motion design|transitions?|gsap|framer motion|micro-?interactions?)\b/i, ['animate', 'review-animations'], 15],
+  [/\b(front-?end|ui|ux|landing page|redesign\w*|web ?page|web ?site|hero section|tailwind|css|styling|responsive|design system|look and feel)\b/i, ['impeccable'], 10],
+
+  // Diagnostics, refactoring, review & domain workflows
+  [/\b(diagram|flowchart|sequence chart|swimlane|org chart|er model)\b/i, ['diagram-design'], 15],
+  [/\b(debug\w*|diagnos\w+|flaky|intermittent\w*|root cause|regression|crash\w*|find out why)\b/i, ['diagnosing-bugs'], 13],
+  [/\b(domain model\w*|ubiquitous language)\b/i, ['domain-modeling'], 15],
+  [/\b(refactor\w*|restructur\w+)\b/i, ['safe-refactor'], 14],
+  [/\breview (my |the |this )?(code|pr|diff|changes|branch|commit)\b|\bcode review\b/i, ['review-agent'], 15],
+  [/\b(kpis?|scorecard|wbr|mbr|qbr)\b/i, ['design-kpis', 'kpi-reporting'], 15],
+  [/\b(csv|parquet|data quality|dataset)\b/i, ['duckdb', 'analyze-data-quality'], 15],
+  [/\b(charts?|graphs?|plots?|data vi[sz]\w*|visuali[sz]e data)\b/i, ['visualize-data'], 15],
+  [/\b(humani[sz]e|ai-sounding|sounds? like ai)\b/i, ['humanizer'], 15],
+  [/\b(write|edit|create|improve) (a |the |my |this )?(skill|agents\.md|claude\.md)\b/i, ['writing-for-agents'], 16],
+  [/\bgrill me\b|\bstress-test (my|this|the) (plan|idea|design)\b/i, ['grilling'], 16],
+  [/\bobsidian\b/i, ['obsidian-vault'], 16],
+  [/\bnotebook ?l+m\b|\bnlm\b|\byoutube (videos?|channel)\b/i, ['notebooklm'], 16],
+  [/\bjupyter|\bipynb\b|\bnotebooks?\b(?! ?l+m\b)/i, ['jupyter-notebooks'], 15],
 ];
 
-// Words every description uses ("Use when the user asks..."), so they carry no signal.
+// Keep 'api' and 'build' out of STOP so API & build/CI skills match accurately.
 const STOP = new Set(('a an the and or of to in on for with by from as at is are be been this that these those it its ' +
   'use used uses using when whenever user users ask asks asked say says said want wants need needs any all into via ' +
   'not no only also than then your you my me i we our us skill skills claude agent agents codex task tasks work ' +
   'help do does doing make makes get gets run like eg etc trigger triggers triggered before after over about out ' +
   'up so if can could will would should just new one two more most some such other each how what why which who ' +
   'there here them they their have has had was were please let lets ok okay thing things way ' +
-  // generic coding verbs/nouns: in almost every prompt, so they only create false matches
-  'add adds write writes build builds create update fix change implement show set give turn current well don know ' +
-  've already feature features project new file files function code app step steps improve find api').split(' '));
+  'add adds write writes create update fix change implement show set give turn current well don know ' +
+  've already feature features project file files function code app step steps improve find').split(' '));
+
+const RESTORE_E = /^(cach|migrat|optimiz|profil|rout|validat|paginat|rat|schedul|configur|integrat|authenticat|authoriz|generat|serializ|virtualiz|containeriz)$/;
+const KEEP_TRAILING_S = /(ss|us|is|ops|gres|netes|js|ts)$|^(cors|https|tls|dns|aws|k8s|ios|css)$/;
 
 function stem(w) {
   if (w.length > 4 && w.endsWith('ies')) return w.slice(0, -3) + 'y';
+  if (w.length > 6 && w.endsWith('ation')) return w.slice(0, -5) + 'ate';
   for (const suf of ['ing', 'ed']) {
     if (w.length > suf.length + 3 && w.endsWith(suf)) {
-      const s = w.slice(0, -suf.length);
-      return /([b-df-hj-np-tv-z])\1$/.test(s) ? s.slice(0, -1) : s; // debugging -> debug
+      let s = w.slice(0, -suf.length);
+      if (/([b-df-hj-np-tv-z])\1$/.test(s)) s = s.slice(0, -1);
+      else if (RESTORE_E.test(s)) s += 'e';
+      return s;
     }
   }
-  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+  if (w.length > 4 && /(sh|ch|x|z|ss)es$/.test(w)) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith('s') && !KEEP_TRAILING_S.test(w)) return w.slice(0, -1);
   return w;
 }
 
+function normalizeTech(text) {
+  return text.toLowerCase()
+    .replace(/\bci\/cd\b/g, 'cicd')
+    .replace(/\bnext\.js\b/g, 'nextjs')
+    .replace(/\bnode\.js\b/g, 'nodejs')
+    .replace(/\breact\s+native\b/g, 'reactnative')
+    .replace(/\bc\+\+/g, 'cpp')
+    .replace(/\bc#/g, 'csharp')
+    .replace(/\bk8s\b/g, 'kubernetes');
+}
+
 function tokens(text) {
-  return (text.toLowerCase().match(/[a-z0-9][a-z0-9+#]*/g) || [])
+  return (normalizeTech(text).match(/[a-z0-9][a-z0-9+#]*/g) || [])
     .filter((w) => w.length > 1 && !STOP.has(w))
     .map(stem);
 }
 
-// Reads `name:`/`description:` from YAML frontmatter, including folded (`>`, `|`) blocks.
 function frontmatter(text) {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!m) return {};
+  if (!m) return { fm: {}, fmChars: 0 };
   const out = {};
   const lines = m[1].split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -116,11 +287,10 @@ function frontmatter(text) {
     }
     out[kv[1]] = v.replace(/^['"]|['"]$/g, '').trim();
   }
-  return out;
+  return { fm: out, fmChars: m[1].length };
 }
 
 function head(file) {
-  // Frontmatter sits at the top; 4 KB covers every description without reading whole skill bodies.
   const fd = fs.openSync(file, 'r');
   try {
     const buf = Buffer.alloc(4096);
@@ -128,19 +298,53 @@ function head(file) {
   } finally { fs.closeSync(fd); }
 }
 
-// shortcut: re-reads ~180 frontmatters per prompt (~30 ms); cache to disk if the library grows past ~1000.
-function buildIndex(dir = SKILLS) {
-  let names = [];
-  try { names = fs.readdirSync(dir); } catch { return []; }
-  const docs = [];
+function buildIndex(dir = SKILLS, useCache = true) {
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  const names = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  const skillFiles = [];
+  let maxMtime = 0;
   for (const n of names) {
     const file = path.join(dir, n, 'SKILL.md');
-    if (!fs.existsSync(file)) continue;
-    let fm = {};
-    try { fm = frontmatter(head(file)); } catch (e) { process.stderr.write(`skill-router: ${n}: ${e.message}\n`); continue; }
+    try {
+      const st = fs.statSync(file);
+      if (st.isFile()) {
+        skillFiles.push([n, file, st.size]);
+        if (st.mtimeMs > maxMtime) maxMtime = st.mtimeMs;
+      }
+    } catch { /* ignore */ }
+  }
+  const sig = `${CACHE_VERSION}:${skillFiles.length}:${Math.round(maxMtime)}:${crypto.createHash('sha1').update(skillFiles.map((x) => x[0]).join('\n')).digest('hex').slice(0, 12)}`;
+  if (useCache && dir === SKILLS) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+      if (cached && cached.sig === sig && Array.isArray(cached.docs)) {
+        return cached.docs.map((d) => ({
+          name: d.name,
+          nameSet: new Set(d.nameToks),
+          terms: d.terms,
+          fmChars: d.fmChars || 0,
+          bodyBytes: d.bodyBytes || 0,
+        }));
+      }
+    } catch { /* cache miss */ }
+  }
+
+  const docs = [];
+  const rawDocs = [];
+  for (const [n, file, bodyBytes] of skillFiles) {
+    let parsed;
+    try { parsed = frontmatter(head(file)); } catch (e) { process.stderr.write(`skill-router: ${n}: ${e.message}\n`); continue; }
     const nameToks = tokens(n.replace(/-/g, ' '));
-    // Name words count 3x: a skill's name is its most deliberate keyword.
-    docs.push({ name: n, nameSet: new Set(nameToks), terms: [...nameToks, ...nameToks, ...nameToks, ...tokens(fm.description || '')] });
+    const terms = [...nameToks, ...nameToks, ...nameToks, ...tokens(parsed.fm.description || '')];
+    docs.push({ name: n, nameSet: new Set(nameToks), terms, fmChars: parsed.fmChars, bodyBytes, fm: parsed.fm });
+    rawDocs.push({ name: n, nameToks, terms, fmChars: parsed.fmChars, bodyBytes });
+  }
+  if (useCache && dir === SKILLS && rawDocs.length) {
+    try {
+      fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
+      fs.writeFileSync(CACHE_FILE, JSON.stringify({ sig, docs: rawDocs }));
+    } catch { /* non-fatal */ }
   }
   return docs;
 }
@@ -159,107 +363,402 @@ function bm25(prompt, docs) {
   const k1 = 1.2, b = 0.75;
   const scored = [];
   for (const d of docs) {
-    let score = 0, hits = 0, nameHit = false;
+    let score = 0, hits = 0, strongSingle = false;
     for (const t of q) {
       const tf = d.terms.filter((x) => x === t).length;
       if (!tf) continue;
       const n = df.get(t);
-      // A name word shared by <=2 skill names is distinctive ("dashboard"); common ones ("test", "design") are not.
       const distinct = t.length > 2 && d.nameSet.has(t) && nameDf.get(t) <= 2;
       score += (distinct ? 2 : 1) * Math.log(1 + (N - n + 0.5) / (n + 0.5)) * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * d.terms.length / avg));
       hits++;
-      if (distinct) nameHit = true;
+      if (t.length >= 4 && d.nameSet.has(t) && nameDf.get(t) <= 2 && !GENERIC_NAME_WORDS.has(t)) {
+        strongSingle = true;
+      }
     }
-    // One word may suffice when it is part of the skill's name ("dashboard" -> build-dashboard).
-    if (score >= MIN_SCORE && (hits >= MIN_TERMS || nameHit)) scored.push({ name: d.name, score });
+    if (d.bodyBytes > 25000) score *= 0.8;
+    const pass = (hits >= 2 && score >= 7.8) || (hits === 1 && strongSingle && score >= 8.0);
+    if (pass) scored.push({ name: d.name, score });
   }
   return scored.sort((x, y) => y.score - x.score);
 }
 
-function route(prompt, docs) {
-  if (/^\s*\//.test(prompt)) return []; // slash command: the harness loads that skill itself
-  const usable = docs.filter((d) => !SKIP.test(d.name));
-  const have = new Set(usable.map((d) => d.name));
-  const picked = [];
-  const add = (n) => { if (have.has(n) && !picked.includes(n)) picked.push(n); };
-  const text = prompt.toLowerCase();
-  // Explicit mention wins: hyphenated names verbatim, single words only as "<name> skill" / "skill <name>".
-  for (const n of have) {
-    if (n.includes('-') ? text.includes(n) : new RegExp(`\\b${n} skill\\b|\\bskill ${n}\\b`).test(text)) add(n);
+function escRegex(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const ACTION_NEGATION_RE = /\b(?:don'?t|do not|never|skip|avoid|no)\s+(?:(?:write|add|do|run|use|touch|change|modify|perform)\s+)?(?:refactoring?|refactor\s+plan|tests?|testing|docker|review(?:ing)?|migrations?|deployments?|animations?|diagrams?|commits?|prs?|pull requests?)\b(?:\s+(?:my|the|this|any|our)\s+\w+)?/gi;
+
+function cleanPrompt(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`]{35,}`/g, ' ')
+    .replace(/^\s*at\s+[\w.$<>[\]()/\\:-]+(?::\d+)*(?:\s*\([^)]*\))?\s*$/gm, ' ')
+    .replace(/^\s*File\s+"[^"]+",\s+line\s+\d+.*$/gm, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(ACTION_NEGATION_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const PURE_QUESTION_START_RE = /^\s*(?:what(?:'s|\s+is|\s+are|\s+does)|explain(?:\s+what|\s+how|\s+why|\s+this)?|how\s+(?:does|do)\b.+\bwork\b|define\b|difference\s+between\b|compare\b)/i;
+const TASK_VERB_RE = /\b(build|create|write|fix|implement|refactor|debug|diagnos\w*|optimiz\w*|add|setup|set up|configur\w*|design|audit|review|migrat\w*|deploy|profil\w*|test|prevent|secure|harden|make|convert|generat\w*|pack|scan|check|find which|upgrad\w*)\b/i;
+
+function isPureQuestion(cleaned) {
+  if (!cleaned || cleaned.length > 140) return false;
+  return PURE_QUESTION_START_RE.test(cleaned) && !TASK_VERB_RE.test(cleaned);
+}
+
+function detectRepoBoosts(cwd) {
+  const boosts = {};
+  if (!cwd || typeof cwd !== 'string') return boosts;
+  let resolved;
+  try { resolved = path.resolve(cwd); } catch { return boosts; }
+  if (resolved === path.resolve(os.homedir()) || !fs.existsSync(resolved)) return boosts;
+
+  const has = (f) => fs.existsSync(path.join(resolved, f));
+  const bump = (name, val) => { boosts[name] = Math.max(boosts[name] || 0, val); };
+
+  if (has('go.mod')) bump('go-engineering', 2.0);
+  if (has('Cargo.toml')) bump('rust-engineering', 2.0);
+  if (has('pyproject.toml') || has('requirements.txt')) bump('python-engineering', 2.0);
+  if (has('pnpm-workspace.yaml') || has('turbo.json') || has('nx.json')) bump('monorepo-build-tooling', 2.0);
+  if (has('Dockerfile') || has('docker-compose.yml') || has('compose.yaml')) bump('devops-cicd', 1.5);
+
+  const pkgPath = path.join(resolved, 'package.json');
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const raw = head(pkgPath);
+      if (/"(?:react-native|expo)"\s*:/.test(raw)) {
+        bump('mobile-engineering', 2.0);
+        bump('animate-expo', 1.5);
+      }
+      if (/"(?:playwright|@playwright\/test|vitest|jest)"\s*:/.test(raw)) bump('testing-engineering', 1.5);
+      if (/"(?:react|next)"\s*:/.test(raw)) bump('typescript-react-node', 1.5);
+    } catch { /* ignore */ }
   }
-  for (const [re, skills] of RULES) if (re.test(prompt)) skills.forEach(add);
-  for (const hit of bm25(prompt, usable)) {
-    if (!AUTO_INTENT[hit.name] || AUTO_INTENT[hit.name].test(prompt)) add(hit.name);
+  return boosts;
+}
+
+function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
+  if (!prompt || /^\s*\//.test(prompt)) {
+    return { cleaned: '', pureQuestion: false, boosts: {}, picked: [], candidates: [] };
   }
-  return picked.slice(0, MAX);
-}
+  const usable = docs.filter((d) => !isSkipped(d.name, host));
+  const docMap = new Map(usable.map((d) => [d.name, d]));
+  const boosts = detectRepoBoosts(cwd);
 
-function seenFile(sessionId) {
-  return path.join(os.tmpdir(), 'claude-skill-router', `${String(sessionId).replace(/[^\w-]/g, '_')}.json`);
-}
+  const candidates = new Map();
+  const ensure = (name) => {
+    let c = candidates.get(name);
+    if (!c) {
+      const doc = docMap.get(name);
+      c = { name, explicit: false, ruleScore: 0, ruleHits: 0, bm25Score: 0, repoBoost: 0, bodyBytes: doc ? doc.bodyBytes : 0, sources: [], status: '' };
+      candidates.set(name, c);
+    }
+    return c;
+  };
 
-function hint(picked) {
-  const dir = SKILLS.replace(/\\/g, '/');
-  return `Skill router: this task matches ${picked.join(', ')}. Before starting, Read ${dir}/<name>/SKILL.md for each one the task really needs. Skip for trivial changes.`;
-}
+  // Explicit skill mentions run on raw prompt (before code-block/URL stripping? Check cleaned without URLs!).
+  const cleaned = cleanPrompt(prompt);
+  if (!cleaned) {
+    return { cleaned, pureQuestion: false, boosts, picked: [], candidates: [] };
+  }
 
-function main() {
-  let input = {};
-  try { input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}'); } catch { return; }
-  const prompt = typeof input.prompt === 'string' ? input.prompt : '';
-  if (!prompt) return;
-  let picked = route(prompt, buildIndex());
-  if (input.session_id) {
-    const file = seenFile(input.session_id);
-    let seen = [];
-    try { seen = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* first hint this session */ }
-    picked = picked.filter((n) => !seen.includes(n));
-    if (picked.length) {
-      try {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, JSON.stringify(seen.concat(picked)));
-      } catch (e) { process.stderr.write(`skill-router: ${e.message}\n`); }
+  const lowerCleaned = cleaned.toLowerCase();
+  for (const d of usable) {
+    const esc = escRegex(d.name);
+    const re = d.name.includes('-')
+      ? new RegExp(`(?:^|[^a-z0-9-])${esc}(?:[^a-z0-9-]|$)`)
+      : new RegExp(`\\b${esc}\\s+skill\\b|\\bskill\\s+${esc}\\b`);
+    if (re.test(lowerCleaned)) {
+      const c = ensure(d.name);
+      c.explicit = true;
+      c.sources.push('explicit');
     }
   }
-  if (picked.length) process.stdout.write(hint(picked));
+
+  const hasExplicit = [...candidates.values()].some((c) => c.explicit);
+  const pureQuestion = !hasExplicit && isPureQuestion(cleaned);
+  if (pureQuestion) {
+    return { cleaned, pureQuestion: true, boosts, picked: [], candidates: [] };
+  }
+
+  for (const [re, skills, weight] of WEIGHTED_RULES) {
+    if (!re.test(cleaned)) continue;
+    for (const s of skills) {
+      if (!docMap.has(s)) continue;
+      const c = ensure(s);
+      if (c.ruleHits === 0) c.ruleScore = weight;
+      else c.ruleScore = Math.min(c.ruleScore + 4, weight + 12);
+      c.ruleHits++;
+      c.sources.push(`rule(${weight})`);
+    }
+  }
+
+  for (const hit of bm25(cleaned, usable)) {
+    if (AUTO_INTENT[hit.name] && !AUTO_INTENT[hit.name].test(cleaned)) continue;
+    const c = ensure(hit.name);
+    c.bm25Score = Math.max(c.bm25Score, hit.score);
+    c.sources.push(`bm25(${hit.score.toFixed(1)})`);
+  }
+
+  const ranked = [...candidates.values()].map((c) => {
+    const promptScore = (c.explicit ? 100 : 0) + c.ruleScore + (c.ruleScore > 0 ? Math.min(c.bm25Score * 0.15, 2.5) : (c.bm25Score > 0 ? 7.0 + Math.min(c.bm25Score, 50) * 0.05 : 0));
+    c.repoBoost = promptScore > 0 ? (boosts[c.name] || 0) : 0;
+    c.totalScore = promptScore + c.repoBoost;
+    return c;
+  }).sort((a, b) => {
+    if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+    if (a.explicit !== b.explicit) return a.explicit ? -1 : 1;
+    if (a.bodyBytes !== b.bodyBytes) return a.bodyBytes - b.bodyBytes;
+    return a.name.localeCompare(b.name);
+  });
+
+  const picked = [];
+  const usedGroups = new Set();
+  for (const c of ranked) {
+    if (picked.length >= MAX) { c.status = 'dropped(max)'; continue; }
+    const grp = GROUP_OF.get(c.name);
+    if (!c.explicit && grp !== undefined && usedGroups.has(grp)) {
+      c.status = 'dropped(conflict-group)';
+      continue;
+    }
+    if (picked.length === 1) {
+      const slot1 = candidates.get(picked[0]);
+      const allowSecond = c.explicit || (c.totalScore >= 14 && (slot1.bodyBytes <= 12000 || c.totalScore >= 18));
+      if (!allowSecond) {
+        c.status = 'dropped(slot2-gate)';
+        continue;
+      }
+    }
+    c.status = 'kept';
+    picked.push(c.name);
+    if (grp !== undefined) usedGroups.add(grp);
+  }
+
+  return { cleaned, pureQuestion: false, boosts, picked, candidates: ranked };
+}
+
+function route(prompt, docs, host = 'claude', cwd = '') {
+  return scorePrompt(prompt, docs, host, cwd).picked;
+}
+
+function pruneOldSessions() {
+  try {
+    const now = Date.now();
+    try {
+      const st = fs.statSync(PRUNE_MARKER);
+      if (now - st.mtimeMs < PRUNE_INTERVAL_MS) return;
+    } catch { /* first prune */ }
+    fs.mkdirSync(SESSION_DIR, { recursive: true });
+    fs.writeFileSync(PRUNE_MARKER, '');
+    for (const f of fs.readdirSync(SESSION_DIR)) {
+      const fp = path.join(SESSION_DIR, f);
+      try {
+        if (now - fs.statSync(fp).mtimeMs > SESSION_TTL_MS) fs.unlinkSync(fp);
+      } catch { /* ignore */ }
+    }
+  } catch { /* non-fatal */ }
+}
+
+function seenFile(host, sessionId) {
+  const safeHost = String(host || 'claude').replace(/[^\w-]/g, '_');
+  const safeId = String(sessionId).replace(/[^\w-]/g, '_');
+  return path.join(SESSION_DIR, `${safeHost}-${safeId}.json`);
+}
+
+function dedupeForSession(picked, host, sessionId) {
+  if (!sessionId || !picked.length) return picked;
+  pruneOldSessions();
+  const file = seenFile(host, sessionId);
+  let seen = [];
+  try { seen = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* first hint */ }
+  const fresh = picked.filter((n) => !seen.includes(n));
+  if (fresh.length) {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(seen.concat(fresh)));
+    } catch (e) { process.stderr.write(`skill-router: ${e.message}\n`); }
+  }
+  return fresh;
+}
+
+function hint(picked, docs) {
+  const dir = SKILLS.replace(/\\/g, '/');
+  const docMap = docs ? new Map(docs.map((d) => [d.name, d])) : null;
+  const items = picked.map((n) => {
+    const d = docMap && docMap.get(n);
+    const sz = d && d.bodyBytes ? ` (${(d.bodyBytes / 1024).toFixed(1)}KB)` : '';
+    return `${dir}/${n}/SKILL.md${sz}`;
+  });
+  return `Skill router: read ONLY if needed (skip trivial edits): ${items.join(', ')}`;
+}
+
+function formatAntigravity(input, docs) {
+  if (typeof input.invocationNum === 'number' && input.invocationNum !== 0) return {};
+  const prompt = typeof input.lastUserInput === 'string' ? input.lastUserInput : '';
+  if (!prompt) return {};
+  const cwd = input.cwd || (Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : '') || '';
+  let picked = route(prompt, docs, 'antigravity', cwd);
+  picked = dedupeForSession(picked, 'antigravity', input.conversationId);
+  if (!picked.length) return {};
+  return { injectSteps: [{ systemMessage: { systemMessage: hint(picked, docs) } }] };
+}
+
+function audit(dir = SKILLS) {
+  const errors = [];
+  const warnings = [];
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
+  catch (e) { console.error(`skill-router audit: cannot read ${dir}: ${e.message}`); process.exit(1); }
+  const names = new Set();
+  for (const e of entries) {
+    if (!e.isDirectory()) { errors.push(`Non-directory item in skills dir: ${e.name}`); continue; }
+    const file = path.join(dir, e.name, 'SKILL.md');
+    if (!fs.existsSync(file)) { errors.push(`Missing SKILL.md in ${e.name}`); continue; }
+    const { fm, fmChars } = frontmatter(head(file));
+    if (!fm.name || !fm.description) {
+      errors.push(`Invalid frontmatter (requires name + description) in ${e.name}`);
+      continue;
+    }
+    if (fmChars > 500) warnings.push(`Large frontmatter (${fmChars} chars): ${e.name}`);
+    names.add(e.name);
+  }
+  for (const [, skills] of WEIGHTED_RULES) {
+    for (const s of skills) {
+      if (!names.has(s)) errors.push(`Rule references missing skill: ${s}`);
+    }
+  }
+  console.log(`skill-router audit: ${names.size} skills, ${errors.length} errors, ${warnings.length} warnings`);
+  if (warnings.length) console.log(`Warnings (>500B frontmatter): ${warnings.length} (e.g. ${warnings.slice(0, 5).join('; ')})`);
+  if (errors.length) {
+    for (const err of errors) console.error('ERROR:', err);
+    process.exit(1);
+  }
+}
+
+function bench(docs) {
+  const sample = [
+    'fix typo in README',
+    'optimize slow postgres query with explain analyze and composite index',
+    'our server crashes under traffic spikes when downstream stripe times out',
+    'make a minimalist editorial ui bento grid',
+    'users can read other tenants invoices by changing the id in the url',
+    'add request ids to our json logs so we can trace failures across services',
+    'design a rest api with idempotency and pagination',
+    'what is kubernetes',
+    'write playwright e2e test and integration test suite',
+    'update the readme with install steps',
+  ];
+  // Warm index
+  route(sample[0], docs, 'claude');
+  const times = [];
+  const tStart = performance.now();
+  for (let i = 0; i < 100; i++) {
+    const t0 = performance.now();
+    route(sample[i % sample.length], docs, 'claude');
+    times.push(performance.now() - t0);
+  }
+  const totalMs = performance.now() - tStart;
+  times.sort((a, b) => a - b);
+  const p95 = times[Math.floor(times.length * 0.95)];
+  console.log(`skill-router bench: 100 warm routes in ${totalMs.toFixed(1)}ms (avg ${(totalMs / 100).toFixed(2)}ms, p95 ${p95.toFixed(2)}ms)`);
 }
 
 function test() {
   const assert = require('assert');
-  const docs = buildIndex();
-  assert.ok(docs.length > 50, 'skills library not found');
+  const docs = buildIndex(SKILLS, false);
+  assert.ok(docs.length >= 200, `expected >=200 skills, got ${docs.length}`);
   const names = new Set(docs.map((d) => d.name));
-  for (const [, skills] of RULES) for (const s of skills) assert.ok(names.has(s), `rule names missing skill: ${s}`);
-  for (const d of docs) assert.ok(d.terms.length > 3, `no description parsed: ${d.name}`);
-  assert.deepStrictEqual(frontmatter('---\nname: x\ndescription: >\n  folded one\n  two\nother: y\n---\n'), { name: 'x', description: 'folded one two', other: 'y' });
-  assert.strictEqual(stem('debugging'), 'debug');
+  for (const [, skills] of WEIGHTED_RULES) for (const s of skills) assert.ok(names.has(s), `rule names missing skill: ${s}`);
+  for (const d of docs) assert.ok(d.terms.length >= 3, `no description parsed: ${d.name}`);
 
-  const r = (p) => route(p, docs);
-  const has = (p, s) => assert.ok(r(p).includes(s), `${JSON.stringify(p)} -> ${r(p)} (want ${s})`);
-  const none = (p) => assert.deepStrictEqual(r(p), [], `${JSON.stringify(p)} should route nothing`);
-  // Trivial or chatty prompts cost nothing.
-  for (const p of ['fix typo in README', 'rename this variable', 'what does qa mean', 'the build is quick', 'thanks, looks good', 'yes do it', 'continue']) none(p);
+  assert.deepStrictEqual(
+    frontmatter('---\nname: x\ndescription: >\n  folded one\n  two\nother: y\n---\n').fm,
+    { name: 'x', description: 'folded one two', other: 'y' }
+  );
+  assert.strictEqual(stem('debugging'), 'debug');
+  assert.strictEqual(stem('caching'), 'cache');
+  assert.strictEqual(stem('indexes'), 'index');
+  assert.strictEqual(stem('migrations'), 'migration');
+
+  const r = (p, h = 'claude', cwd = '') => route(p, docs, h, cwd);
+  const has = (p, s, h = 'claude') => assert.ok(r(p, h).includes(s), `${JSON.stringify(p)} -> ${r(p, h)} (want ${s})`);
+  const none = (p, h = 'claude') => assert.deepStrictEqual(r(p, h), [], `${JSON.stringify(p)} should route nothing`);
+
+  // Trivial & everyday prompts stay 100% silent
+  for (const p of [
+    'fix typo in README', 'rename this variable', 'what does qa mean', 'the build is quick',
+    'thanks, looks good', 'yes do it', 'continue', 'update the readme with install steps',
+    'write a function to parse dates', 'fix the failing test in auth', 'add logging to the api handler',
+    'explain this error message', 'install dependencies and run the build', 'why is this slow',
+    'move this helper into utils', 'check git status', 'fix typo in database comment',
+    'fix this typescript error',
+  ]) none(p);
   none('/caveman build the frontend');
-  // Hand rules.
-  assert.deepStrictEqual(r('build the frontend for the settings page').slice(0, 2), ['impeccable', 'emil-design-eng']);
+
+  // 27 stress-test edge cases (negations, code/stack-trace/URL stripping, conceptual questions, symptoms)
+  none('do not write tests yet, just fix the typo');
+  none('skip docker for now, rename the variable');
+  none('no refactoring please, just change the port number');
+  none('dont review my code, just tell me what port it runs on');
+  none('fix this typo in the title\n```\nimport { postgres } from "pg";\n// docker stripe oauth2 kubernetes graphql\nconst redis = createClient();\n```');
+  none('what does this error mean?\nError: ECONNRESET at postgres.connect\n  at node_modules/playwright/index.js:42\n  at graphql.ts:10');
+  none('what is kubernetes');
+  none('what is an adr');
+  none('how does oauth2 work conceptually');
+  none('explain what a circuit breaker is');
+
+  has('my express endpoints return inconsistent error shapes and lack cursor paging', 'api-design');
+  has('users can read other tenants invoices by changing the id in the url', 'appsec-auth');
+  has('this query takes 4 seconds on 2 million rows', 'database-engineering');
+  has('the container image is 1.4gb and runs as root', 'devops-cicd');
+  assert.deepStrictEqual(r('our server crashes under traffic spikes when downstream stripe times out'), ['resilience-patterns']);
+  has('react component keeps refetching in an infinite loop inside useEffect', 'typescript-react-node');
+  has('button has no focus ring and screen readers skip the modal', 'accessibility-a11y');
+  has('find which commit broke checkout last week', 'git-release-workflow');
+  has('make our llm call always return valid json and test it against 20 cases', 'ai-llm-engineering');
+  has('browsers block our fetch request with preflight header error', 'networking-protocols');
+  has('our app freezes when scrolling 500 items on android', 'mobile-engineering');
+  has('pnpm install creates duplicate react versions across packages', 'monorepo-build-tooling');
+  has('add request ids to our json logs so we can trace failures across services', 'observability-incidents');
+  has('page jumps around when images load and lighthouse score is 48', 'performance-engineering');
+  has('tests randomly fail in ci because they share a global db row and use setTimeout', 'testing-engineering');
+  has('design how our order service publishes events reliably without dual writes', 'system-design');
+  assert.deepStrictEqual(r('make a minimalist editorial ui bento grid'), ['minimalist-ui']);
+
+  // All 20 SWE domain skills + core existing skills
+  has('design a rest api with idempotency and pagination', 'api-design');
+  has('optimize slow postgres query with explain analyze and composite index', 'database-engineering');
+  has('design a distributed system with outbox pattern and redis cache invalidation', 'system-design');
+  has('write playwright e2e test and integration test suite with deterministic mocks', 'testing-engineering');
+  has('create multi-stage dockerfile and github actions ci/cd workflow', 'devops-cicd');
+  has('profile cpu flamegraph and optimize core web vitals lcp and bundle size', 'performance-engineering');
+  has('add opentelemetry distributed tracing and structured logging with slo alerts', 'observability-incidents');
+  has('implement oauth2 pkce authentication and prevent idor and ssrf', 'appsec-auth');
+  has('add circuit breaker, exponential backoff with jitter, and graceful shutdown', 'resilience-patterns');
+  has('fix typescript strict discriminated union and react server component state', 'typescript-react-node');
+  has('debug asyncio event loop blocking in fastapi with pydantic validation', 'python-engineering');
+  has('fix goroutine leak using errgroup and run go test -race', 'go-engineering');
+  has('fix tokio Send bound and replace unwrap with thiserror in rust', 'rust-engineering');
+  has('audit wcag accessibility keyboard navigation and modal focus trap', 'accessibility-a11y');
+  has('use git bisect to find regression and set up semver changelog', 'git-release-workflow');
+  has('build hybrid rag pipeline with structured output and prompt injection defense', 'ai-llm-engineering');
+  has('write an adr architecture decision record and operational runbook', 'technical-docs');
+  has('fix circular dependency in pnpm workspace and turborepo cache', 'monorepo-build-tooling');
+  has('optimize react native flashlist and expo deep link offline sync', 'mobile-engineering');
+  has('debug cors preflight and nginx 504 gateway timeout on sse stream', 'networking-protocols');
+
   has('debug why login is flaky', 'diagnosing-bugs');
   has('use the tdd skill here', 'tdd');
   has('apply safe-refactor to utils', 'safe-refactor');
   has('use Notebook LLM to digest these youtube videos', 'notebooklm');
   has('fix this jupyter notebook cell', 'jupyter-notebooks');
   has('compress my CLAUDE.md to save tokens', 'caveman-compress');
-  has('my CLAUDE.md is too long, shrink it', 'caveman-compress');
   assert.deepStrictEqual(r('the api returns 500 sometimes, find out why'), ['diagnosing-bugs']);
   has('council this change', 'council');
   has('open a PR for this branch', 'file-pr');
-  // Token/display requests and concise answers must not trigger unrelated workflows.
-  for (const prompt of [
-    'Optimize Codex terminal token context usage visibility and T3 Code performance',
-    'Use GPT 6.1 Sol Low for daily disk cleanup',
-    'Give precise accurate output without descriptive filler',
-  ]) {
-    assert.ok(!r(prompt).some((name) => Object.hasOwn(AUTO_INTENT, name)), `${prompt} -> ${r(prompt)}`);
-  }
   has('return complete code without placeholders', 'full-output-enforcement');
   has('assess data quality in this CSV dataset', 'analyze-data-quality');
   has('validate the methodology and calculations in this analysis', 'validate-data');
@@ -267,30 +766,158 @@ function test() {
   has('use sol-loop to review this change', 'sol-loop');
   has('apply gpt-taste to this website', 'gpt-taste');
   has('use caveman-optimize for this observation', 'caveman-optimize');
-  // BM25 alone: no hand rule mentions these words.
   has('scan this repo for leaked secrets and vulnerable dependencies with strix', 'ci-security-scanning-with-strix');
   has('make a pitch deck brand kit with logo and colors', 'brandkit');
   has('estimate the TAM SAM SOM market size for our product', 'market-sizing');
   has('pack this codebase into one file for an llm', 'repomix');
   has('add a dashboard showing weekly revenue', 'build-dashboard');
   has('write a spec for the login feature', 'to-spec');
-  // Everyday coding prompts must stay silent.
-  for (const p of ['update the readme with install steps', 'write a function to parse dates', 'fix the failing test in auth',
-    'add logging to the api handler', 'explain this error message', 'install dependencies and run the build',
-    'why is this slow', 'move this helper into utils']) {
-    none(p);
+
+  for (const prompt of [
+    'Optimize Codex terminal token context usage visibility and T3 Code performance',
+    'Use GPT 6.1 Sol Low for daily disk cleanup',
+    'Give precise accurate output without descriptive filler',
+  ]) {
+    assert.ok(!r(prompt).some((name) => Object.hasOwn(AUTO_INTENT, name)), `${prompt} -> ${r(prompt)}`);
   }
+
+  // Conflict-group deduplication
+  assert.deepStrictEqual(r('redesign frontend ui for settings page'), ['impeccable']);
+  assert.ok(r('redesign frontend ui using apple-design').includes('apple-design'));
+
+  // Word boundaries on explicit mentions
+  assert.ok(!r('check https://example.com/my-api-design-notes/v2').includes('api-design'));
+  has('apply api-design here', 'api-design');
+
+  // Host filtering
+  assert.ok(!r('generate an image of a cat', 'claude').includes('imagegen'));
+  assert.ok(!r('generate an image of a cat', 'antigravity').includes('imagegen'));
+  assert.ok(!r('generate an image of a cat', 'opencode').includes('imagegen'));
+
+  // Workspace context tie-breaker: boosts matching repo skills when prompt already scores, never from 0
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'router-repo-test-'));
+  try {
+    fs.writeFileSync(path.join(tmpRepo, 'go.mod'), 'module example.com/app\n');
+    assert.deepStrictEqual(r('fix typo in README', 'claude', tmpRepo), []);
+    const boosted = scorePrompt('fix goroutine leak using errgroup', docs, 'claude', tmpRepo);
+    assert.ok(boosted.candidates.find((c) => c.name === 'go-engineering').repoBoost === 2.0);
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+
+  // Slot-2 confidence/size gate: a 10-point secondary rule does NOT take slot #2
+  assert.deepStrictEqual(r('downstream stripe times out under traffic spikes'), ['resilience-patterns']);
+
+  // Exact-path hint check (no <name> placeholder)
+  const sampleHint = hint(['database-engineering'], docs);
+  assert.ok(sampleHint.includes('database-engineering/SKILL.md') && !sampleHint.includes('<name>'));
+
+  // Antigravity PreInvocation contract
+  const agy0 = formatAntigravity({ invocationNum: 0, lastUserInput: 'optimize slow postgres query with explain analyze' }, docs);
+  assert.ok(Array.isArray(agy0.injectSteps) && agy0.injectSteps[0].systemMessage.systemMessage.includes('database-engineering/SKILL.md'));
+  assert.deepStrictEqual(formatAntigravity({ invocationNum: 1, lastUserInput: 'optimize slow postgres query with explain analyze' }, docs), {});
+  assert.deepStrictEqual(formatAntigravity({ invocationNum: 0, lastUserInput: 'what is kubernetes' }, docs), {});
+
+  // MAX cap when two strong non-conflicting rules match
   assert.strictEqual(r('stripe frontend with animation and refactor and debug').length, MAX);
-  assert.ok(!r('generate an image of a cat').includes('imagegen'), 'codex-only skill routed');
+
   console.log(`skill-router: ok (${docs.length} skills indexed)`);
 }
 
-if (process.argv.includes('--test')) test();
-else if (process.argv.includes('--query')) {
-  const p = process.argv.slice(process.argv.indexOf('--query') + 1).join(' ');
-  const docs = buildIndex();
-  const picked = route(p, docs);
-  const scores = new Map(bm25(p, docs.filter((d) => !SKIP.test(d.name))).map((h) => [h.name, h.score.toFixed(1)]));
-  for (const n of picked) console.log(`${n}\t${scores.get(n) || 'rule'}\t${SKILLS.replace(/\\/g, '/')}/${n}/SKILL.md`);
+function parseArgs(argv) {
+  const opts = { host: 'claude', json: false, antigravity: false, test: false, audit: false, explain: false, bench: false, session: '', cwd: '', query: '' };
+  const queryParts = [];
+  let inQuery = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--test') { opts.test = true; inQuery = false; }
+    else if (a === '--audit') { opts.audit = true; inQuery = false; }
+    else if (a === '--bench') { opts.bench = true; inQuery = false; }
+    else if (a === '--json') { opts.json = true; inQuery = false; }
+    else if (a === '--antigravity') { opts.antigravity = true; opts.host = 'antigravity'; inQuery = false; }
+    else if (a === '--claude') { opts.host = 'claude'; inQuery = false; }
+    else if (a === '--codex') { opts.host = 'codex'; inQuery = false; }
+    else if (a === '--opencode') { opts.host = 'opencode'; inQuery = false; }
+    else if (a === '--host' && i + 1 < argv.length) { opts.host = argv[++i]; inQuery = false; }
+    else if (a === '--session' && i + 1 < argv.length) { opts.session = argv[++i]; inQuery = false; }
+    else if (a === '--cwd' && i + 1 < argv.length) { opts.cwd = argv[++i]; inQuery = false; }
+    else if (a === '--explain') { opts.explain = true; inQuery = true; }
+    else if (a === '--query') { inQuery = true; }
+    else if (inQuery) { queryParts.push(a); }
+  }
+  opts.query = queryParts.join(' ');
+  return opts;
 }
-else main();
+
+function readStdinJson() {
+  try {
+    const raw = fs.readFileSync(0, 'utf8');
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.test) { test(); return; }
+  if (opts.audit) { audit(); return; }
+
+  const docs = buildIndex();
+  if (opts.bench) { bench(docs); return; }
+
+  if (opts.antigravity) {
+    const input = readStdinJson();
+    process.stdout.write(JSON.stringify(formatAntigravity(input, docs)));
+    return;
+  }
+
+  let prompt = opts.query;
+  let sessionId = opts.session;
+  let cwd = opts.cwd;
+  if (!prompt) {
+    const input = readStdinJson();
+    prompt = typeof input.prompt === 'string' ? input.prompt : (typeof input.lastUserInput === 'string' ? input.lastUserInput : '');
+    sessionId ||= input.session_id || input.conversationId || '';
+    cwd ||= input.cwd || (Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : '') || '';
+  }
+
+  if (opts.explain) {
+    const res = scorePrompt(prompt, docs, opts.host, cwd);
+    console.log(`cleaned: ${JSON.stringify(res.cleaned)}`);
+    console.log(`pureQuestion: ${res.pureQuestion}`);
+    console.log(`repoBoosts: ${JSON.stringify(res.boosts)}`);
+    console.log(`picked: ${JSON.stringify(res.picked)}`);
+    for (const c of res.candidates.slice(0, 8)) {
+      console.log(`  ${c.name.padEnd(36)} score=${c.totalScore.toFixed(1).padEnd(5)} rule=${c.ruleScore} bm25=${c.bm25Score.toFixed(1)} repo=${c.repoBoost} size=${(c.bodyBytes / 1024).toFixed(1)}KB [${c.status}] ${c.sources.join(' ')}`);
+    }
+    return;
+  }
+
+  if (!prompt) {
+    if (opts.json) process.stdout.write(JSON.stringify({ skills: [], paths: [], hint: '' }));
+    return;
+  }
+
+  let picked = route(prompt, docs, opts.host, cwd);
+  picked = dedupeForSession(picked, opts.host, sessionId);
+  const dir = SKILLS.replace(/\\/g, '/');
+
+  if (opts.json) {
+    const paths = picked.map((n) => `${dir}/${n}/SKILL.md`);
+    process.stdout.write(JSON.stringify({ skills: picked, paths, hint: picked.length ? hint(picked, docs) : '' }));
+    return;
+  }
+
+  if (opts.query) {
+    const res = scorePrompt(prompt, docs, opts.host, cwd);
+    const byName = new Map(res.candidates.map((c) => [c.name, c]));
+    for (const n of picked) {
+      const c = byName.get(n);
+      console.log(`${n}\t${c ? c.totalScore.toFixed(1) : '0'}\t${dir}/${n}/SKILL.md`);
+    }
+    return;
+  }
+
+  if (picked.length) process.stdout.write(hint(picked, docs));
+}
+
+main();

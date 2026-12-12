@@ -17,38 +17,9 @@ source = "https://github.com/ayghri/i-have-adhd.git"
 ref = "main"
 
 [plugins."ponytail@ponytail"]
-enabled = true
+enabled = false
 
 [plugins."i-have-adhd@i-have-adhd"]
-enabled = true
-
-# library copies duplicate the ponytail / i-have-adhd plugins' own skills; other tools still use them
-[[skills.config]]
-path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail{{SEP}}SKILL.md'
-enabled = false
-
-[[skills.config]]
-path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-audit{{SEP}}SKILL.md'
-enabled = false
-
-[[skills.config]]
-path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-debt{{SEP}}SKILL.md'
-enabled = false
-
-[[skills.config]]
-path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-gain{{SEP}}SKILL.md'
-enabled = false
-
-[[skills.config]]
-path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-help{{SEP}}SKILL.md'
-enabled = false
-
-[[skills.config]]
-path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-review{{SEP}}SKILL.md'
-enabled = false
-
-[[skills.config]]
-path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}i-have-adhd{{SEP}}SKILL.md'
 enabled = false
 
 [mcp_servers.shared-context]
@@ -58,7 +29,3 @@ args = ["--root", "{{HOME}}/.agents/shared-context", "mcp"]
 [mcp_servers.codegraph]
 command = "codegraph"
 args = ["serve", "--mcp"]
-
-[mcp_servers.ai-workflow]
-command = "{{AI_WORKFLOW_BIN}}"
-args = ["mcp"]

@@ -2,6 +2,12 @@
   "plugins": {
     "swarm": {
       "enabled": true
+    },
+    "dev-efficiency": {
+      "enabled": true
+    },
+    "egm": {
+      "enabled": false
     }
   }
 }

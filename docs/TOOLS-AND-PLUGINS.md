@@ -87,43 +87,20 @@ npm install -g @colbymchenry/codegraph
 
 ## 2. Claude Code Plugins & Marketplaces
 
-`configs/claude/settings.json` pre-configures `extraKnownMarketplaces` and `enabledPlugins` for:
-- `caveman@caveman` (`JuliusBrussee/caveman`)
-- `ponytail@ponytail` (`DietrichGebert/ponytail`)
-- `humanizer@humanizer` (`blader/humanizer`)
-- `context7@anthropic-plugin-directory`
-- `security-guidance@anthropic-plugin-directory`
-- `typescript-lsp@claude-plugins-official`
-- `gopls-lsp@claude-plugins-official`
+`configs/claude/settings.json` enables only lightweight language-server plugins by default (`typescript-lsp@claude-plugins-official` and `gopls-lsp@claude-plugins-official`) so baseline system-prompt overhead stays minimal. Optional marketplaces (`caveman`, `ponytail`, `humanizer`, `context7`, `security-guidance`, etc.) remain registered with `enabledPlugins` set to `false` if you ever want to opt in via `/plugin`.
 
-Inside Claude Code (or via CLI), add the third-party marketplaces and install the enabled plugins:
-```text
-/plugin marketplace add JuliusBrussee/caveman
-/plugin marketplace add DietrichGebert/ponytail
-/plugin marketplace add blader/humanizer
-/plugin install caveman@caveman
-/plugin install ponytail@ponytail
-/plugin install humanizer@humanizer
-/plugin install context7@anthropic-plugin-directory
-/plugin install security-guidance@anthropic-plugin-directory
-/plugin install typescript-lsp@claude-plugins-official
-/plugin install gopls-lsp@claude-plugins-official
-```
-After installing plugins, re-run `pwsh -File ~/.agents/link-agents.ps1` (Windows) or `bash ~/.agents/link-agents.sh` (macOS/Linux) so any skill duplicated by a plugin is automatically unlinked from `~/.claude/skills`.
+After installing or toggling plugins, re-run `pwsh -File ~/.agents/link-agents.ps1` (Windows) or `bash ~/.agents/link-agents.sh` (macOS/Linux) so any skill duplicated by a plugin is automatically unlinked from `~/.claude/skills` and `skillOverrides` stays synced.
 
 > **Subscription note:** If you use Claude Code with a Pro/Max subscription and also have `ANTHROPIC_API_KEY` set in your shell environment for other tools, add `"ANTHROPIC_API_KEY": ""` inside `env` in `~/.claude/settings.json` so Claude Code uses your subscription login instead of API billing.
 
-## 3. OpenCode Plugin Dependency
+## 3. OpenCode Plugins (`rtk.ts` & `skill-router.ts`)
 
-`hooks/opencode/rtk.ts` imports `@opencode-ai/plugin`. After running `install.mjs`, install the dependency once:
+Both `hooks/opencode/rtk.ts` and `hooks/opencode/skill-router.ts` are installed into `~/.config/opencode/plugins/` and import `@opencode-ai/plugin`. After running `install.mjs`, install the dependency once:
 ```bash
 cd ~/.config/opencode && npm install
 ```
 
-## 4. Codex Plugins
+## 4. Codex & Antigravity Plugins
 
-`configs/codex/config.toml` configures:
-- `ponytail` (`https://github.com/DietrichGebert/ponytail.git`)
-- `i-have-adhd` (`https://github.com/ayghri/i-have-adhd.git`)
-
-Codex automatically clones configured marketplaces on startup and disables the duplicate library copies in `~/.agents/skills/` via `[[skills.config]]`.
+- **Codex (`configs/codex/config.toml`):** Keeps `ponytail` and `i-have-adhd` marketplaces registered (disabled by default to save prompt overhead) and uses `# BEGIN MANAGED SKILLS` ... `# END MANAGED SKILLS` (maintained by `install.mjs` and `link-agents`) to disable static loading of all 202 library skills while `hooks.json` routes skills dynamically.
+- **Antigravity / Gemini (`configs/gemini/`):** Enables the `dev-efficiency` plugin (`~/.gemini/config/plugins/dev-efficiency/`) alongside `swarm`, wiring canonical `AGENTS.md` (hardlink), `skill-router.js --antigravity` (`PreInvocation`), and Windows-safe `rtk-antigravity-hook.js` (`PreToolUse`).

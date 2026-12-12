@@ -86,6 +86,10 @@ function main() {
       const p = path.join(HOME_DIR, '.config', 'opencode', 'AGENTS.md');
       check(fs.existsSync(p) && sha256(p) === baseHash, '~/.config/opencode/AGENTS.md missing or out of sync with ~/.agents/AGENTS.md');
     }
+    if (opts.tools.has('gemini')) {
+      const p = path.join(HOME_DIR, '.gemini', 'config', 'plugins', 'dev-efficiency', 'rules', 'AGENTS.md');
+      check(fs.existsSync(p) && sha256(p) === baseHash, '~/.gemini/config/plugins/dev-efficiency/rules/AGENTS.md missing or out of sync with ~/.agents/AGENTS.md');
+    }
   }
 
   // 2. Skills & Archive
@@ -94,7 +98,7 @@ function main() {
   let archiveCount = 0;
   if (!opts.skipSkills) {
     activeCount = countSkillDirs(path.join(HOME_DIR, '.agents', 'skills'));
-    check(activeCount >= 182, `Expected >= 182 active skills in ~/.agents/skills, found ${activeCount}`);
+    check(activeCount >= 202, `Expected >= 202 active skills in ~/.agents/skills, found ${activeCount}`);
     if (opts.tools.has('claude')) {
       const csDir = path.join(HOME_DIR, '.claude', 'skills');
       if (fs.existsSync(csDir)) {
@@ -112,16 +116,24 @@ function main() {
     }
   }
 
-  // 3. Skill router self-test
-  const routerPath = path.join(HOME_DIR, '.claude', 'hooks', 'skill-router.js');
+  // 3. Skill router v3 self-test & library audit + token-audit --env
+  const routerPath = path.join(HOME_DIR, '.agents', 'scripts', 'skill-router.js');
+  const shimPath = path.join(HOME_DIR, '.claude', 'hooks', 'skill-router.js');
   check(fs.existsSync(routerPath), `Missing ${routerPath}`);
+  check(fs.existsSync(shimPath), `Missing ${shimPath}`);
+  const testEnv = { ...process.env, HOME: HOME_DIR, USERPROFILE: HOME_DIR };
   if (fs.existsSync(routerPath) && !opts.skipSkills) {
-    const r = spawnSync(process.execPath, [routerPath, '--test'], {
-      encoding: 'utf8',
-      env: { ...process.env, HOME: HOME_DIR, USERPROFILE: HOME_DIR },
-    });
-    check(r.status === 0, `skill-router.js --test failed: ${r.stderr || r.stdout}`);
-    if (r.status === 0) console.log(`  [PASS] ${(r.stdout || '').trim()}`);
+    for (const flag of ['--test', '--audit']) {
+      const r = spawnSync(process.execPath, [routerPath, flag], { encoding: 'utf8', env: testEnv });
+      check(r.status === 0, `skill-router.js ${flag} failed: ${r.stderr || r.stdout}`);
+      if (r.status === 0) console.log(`  [PASS] ${(r.stdout || '').trim().split(/\r?\n/)[0]}`);
+    }
+  }
+  const tokenAuditPath = path.join(HOME_DIR, '.agents', 'scripts', 'token-audit.js');
+  if (fs.existsSync(tokenAuditPath) && !opts.skipSkills) {
+    const ta = spawnSync(process.execPath, [tokenAuditPath, '--env'], { encoding: 'utf8', env: testEnv });
+    check(ta.status === 0, `token-audit.js --env failed: ${ta.stderr || ta.stdout}`);
+    if (ta.status === 0) console.log('  [PASS] token-audit.js --env ok');
   }
 
   // 4. Memory selftests
@@ -144,6 +156,8 @@ function main() {
     path.join(HOME_DIR, '.t3', 'userdata', 'client-settings.json'),
     path.join(HOME_DIR, '.t3', 'userdata', 'keybindings.json'),
     path.join(HOME_DIR, '.gemini', 'config', 'config.json'),
+    path.join(HOME_DIR, '.gemini', 'config', 'plugins', 'dev-efficiency', 'plugin.json'),
+    path.join(HOME_DIR, '.gemini', 'config', 'plugins', 'dev-efficiency', 'hooks.json'),
     path.join(HOME_DIR, '.config', 'opencode', 'package.json'),
   ];
   for (const jf of jsonTargets) {
@@ -163,6 +177,7 @@ function main() {
     path.join(HOME_DIR, '.codex', 'config.toml'),
     path.join(HOME_DIR, '.config', 'opencode', 'opencode.jsonc'),
     path.join(HOME_DIR, '.config', 'opencode', 'opencode.agent-system.jsonc'),
+    path.join(HOME_DIR, '.config', 'opencode', 'plugins', 'skill-router.ts'),
     agentsMd,
     path.join(HOME_DIR, '.claude', 'CLAUDE.md'),
   ];

@@ -1,8 +1,104 @@
-// Where do Claude Code tokens go? Read-only scan of ~/.claude/projects transcripts; prints aggregates only.
-// Usage: node ~/.agents/scripts/token-audit.js [days=7]
-// shortcut: Claude transcripts only (Codex/opencode not scanned); T3's Usage view (mod+u) covers those.
-const fs = require('fs'), path = require('path');
-const home = process.env.USERPROFILE || process.env.HOME;
+// Where do Claude Code tokens go, and how is the cross-provider environment tuned?
+// Usage:
+//   node ~/.agents/scripts/token-audit.js [days=7]   (Claude transcript token audit)
+//   node ~/.agents/scripts/token-audit.js --env      (Cross-provider static overhead & sync health)
+const fs = require('fs'), path = require('path'), os = require('os');
+const home = process.env.USERPROFILE || process.env.HOME || os.homedir();
+
+function fileSha12(p) {
+  try {
+    return require('crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex').slice(0, 12);
+  } catch { return null; }
+}
+
+function envAudit() {
+  const canonicalRules = path.join(home, '.agents', 'AGENTS.md');
+  const rulesBytes = fs.existsSync(canonicalRules) ? fs.statSync(canonicalRules).size : 0;
+  const rulesHash = fileSha12(canonicalRules);
+  console.log(`AGENTS.md: ${rulesBytes}B (~${Math.round(rulesBytes / 4)} tok) sha=${rulesHash || 'missing'}`);
+
+  const targets = [
+    ['Claude CLAUDE.md', path.join(home, '.claude', 'CLAUDE.md'), 'import'],
+    ['Codex AGENTS.md', path.join(home, '.codex', 'AGENTS.md'), 'hardlink'],
+    ['OpenCode AGENTS.md', path.join(home, '.config', 'opencode', 'AGENTS.md'), 'hardlink'],
+    ['Antigravity AGENTS.md', path.join(home, '.gemini', 'config', 'plugins', 'dev-efficiency', 'rules', 'AGENTS.md'), 'hardlink'],
+  ];
+  for (const [label, p, mode] of targets) {
+    if (!fs.existsSync(p)) { console.log(`  ${label}: MISSING (${p})`); continue; }
+    if (mode === 'import') {
+      const txt = fs.readFileSync(p, 'utf8');
+      const ok = /^@~\/\.agents\/AGENTS\.md/m.test(txt);
+      console.log(`  ${label}: ${fs.statSync(p).size}B, imports AGENTS.md=${ok}`);
+    } else {
+      const same = fileSha12(p) === rulesHash;
+      console.log(`  ${label}: ${same ? 'SYNCED' : 'DRIFTED'} (${fs.statSync(p).size}B)`);
+    }
+  }
+
+  // Skills frontmatter baseline vs per-provider exposure
+  const skillsDir = path.join(home, '.agents', 'skills');
+  const skills = fs.readdirSync(skillsDir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && fs.existsSync(path.join(skillsDir, d.name, 'SKILL.md')))
+    .map((d) => d.name)
+    .sort();
+  let fmBytes = 0;
+  for (const n of skills) {
+    const txt = fs.readFileSync(path.join(skillsDir, n, 'SKILL.md'), 'utf8');
+    const m = txt.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (m) fmBytes += m[1].length;
+  }
+  console.log(`\nSkills library: ${skills.length} skills (raw frontmatter if unhidden: ${fmBytes}B ~${Math.round(fmBytes / 4)} tok)`);
+
+  // Claude
+  try {
+    const cs = JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8'));
+    const ov = cs.skillOverrides || {};
+    const notUserOnly = skills.filter((n) => ov[n] !== 'user-invocable-only');
+    const plugins = Object.entries(cs.enabledPlugins || {}).filter(([, v]) => v).map(([k]) => k);
+    let mcps = [];
+    try {
+      const cj = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8'));
+      mcps = Object.keys(cj.mcpServers || {});
+    } catch { /* ignore */ }
+    console.log(`Claude: skillListingMaxDescChars=${cs.skillListingMaxDescChars}, unhiddenLibSkills=${notUserOnly.length}, plugins=[${plugins.join(', ')}], mcps=[${mcps.join(', ')}]`);
+  } catch (e) { console.log('Claude: error reading settings:', e.message); }
+
+  // Codex
+  try {
+    const toml = fs.readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8');
+    const disabledMatches = toml.match(/enabled\s*=\s*false/g) || [];
+    const skillPaths = [...toml.matchAll(/path\s*=\s*'([^']+)'/g)].map((m) => m[1]);
+    const libDisabled = skills.filter((n) => skillPaths.some((p) => p.endsWith(`\\${n}\\SKILL.md`) || p.endsWith(`/${n}/SKILL.md`)));
+    const mcps = [...toml.matchAll(/^\[mcp_servers\.([^\]]+)\]/gm)].map((m) => m[1]);
+    const pluginsOn = [...toml.matchAll(/^\[plugins\."([^"]+)"\]\r?\nenabled\s*=\s*true/gm)].map((m) => m[1]);
+    console.log(`Codex: libSkillsDisabled=${libDisabled.length}/${skills.length} (total disabled entries=${disabledMatches.length}), pluginsOn=[${pluginsOn.join(', ')}], mcps=[${mcps.join(', ')}]`);
+  } catch (e) { console.log('Codex: error reading config.toml:', e.message); }
+
+  // Antigravity
+  try {
+    const gc = JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'config', 'config.json'), 'utf8'));
+    const plugins = Object.entries(gc.plugins || {}).map(([k, v]) => `${k}:${v?.enabled !== false ? 'on' : 'off'}`);
+    const hasHooks = fs.existsSync(path.join(home, '.gemini', 'config', 'plugins', 'dev-efficiency', 'hooks.json'));
+    console.log(`Antigravity: plugins=[${plugins.join(', ')}], dev-efficiency hooks=${hasHooks}`);
+  } catch (e) { console.log('Antigravity: error reading config:', e.message); }
+
+  // OpenCode
+  try {
+    const ocDir = path.join(home, '.config', 'opencode', 'plugins');
+    const ocPlugins = fs.existsSync(ocDir) ? fs.readdirSync(ocDir).sort() : [];
+    const rawOc = fs.readFileSync(path.join(home, '.config', 'opencode', 'opencode.jsonc'), 'utf8')
+      .replace(/("(?:\\.|[^"\\])*")|\/\/.*$|\/\*[\s\S]*?\*\//gm, (m, str) => str || '');
+    const oc = JSON.parse(rawOc);
+    const mcps = Object.entries(oc.mcp || {}).filter(([, v]) => v?.enabled !== false).map(([k]) => k);
+    console.log(`OpenCode: plugins=[${ocPlugins.join(', ')}], mcps=[${mcps.join(', ')}]`);
+  } catch (e) { console.log('OpenCode: error reading config:', e.message); }
+}
+
+if (process.argv.includes('--env')) {
+  envAudit();
+  process.exit(0);
+}
+
 const root = path.join(home, '.claude', 'projects');
 const days = +process.argv[2] || 7, since = Date.now() - days * 864e5;
 
@@ -11,6 +107,7 @@ try { const r = require(path.join(home, '.t3', 'userdata', 'usage-model-rates.js
 
 const files = [];
 (function walk(d) {
+  if (!fs.existsSync(d)) return;
   for (const e of fs.readdirSync(d, { withFileTypes: true })) {
     const p = path.join(d, e.name);
     if (e.isDirectory()) walk(p);
@@ -37,9 +134,7 @@ for (const f of files) {
       const ctx = (u.input_tokens || 0) + cr + cw, t = Date.parse(j.timestamp);
       s.turns++; s.model = m.model; s.first ||= ctx; s.peak = Math.max(s.peak, ctx); s.cr += cr; s.cw += cw;
       const a = (model[m.model] ??= { turns: 0, out: 0, cr: 0, cw: 0, cw1h: 0 });
-      // 1-hour writes cost more than 5-minute ones; older transcripts without the split count as 5-minute
       a.turns++; a.out += u.output_tokens || 0; a.cr += cr; a.cw += cw; a.cw1h += u.cache_creation?.ephemeral_1h_input_tokens || 0;
-      // an already-built context read back mostly uncached = cache expired or was invalidated
       if (prev > 20000 && cr < prev * 0.2) {
         const idle = Math.round((t - prevT) / 6e4);
         const cause = compacted ? 'compaction' : prevModel !== m.model ? 'model switch' : idle >= 55 ? `idle ${idle} min` : 'config/plugin/MCP change or upgrade';

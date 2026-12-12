@@ -2,16 +2,13 @@
 
 # Claude Code only
 
-- Honor an explicit model/effort request. Use bounded steps, concrete evidence and focused checks. Avoid switching model/effort within a task.
-- Project-scoped facts go to the per-project `ai-workflow` MCP; personal cross-tool facts go to `shared-context`.
-- Prompting examples, on demand only: ~/.agents/skills-archive/hermes/claude-code/references/prompting.md
-- Never claim done without a feedback loop (types, tests, lint, or running it). In reports, mark anything not checked as unverified.
-- Repeated agent mistake: fix it with a lint rule, type, hook or script, not a new prose rule. Tests must check behavior, never restate the implementation (no tautological tests).
-- New task: `/clear` (or new thread). Near ~120k tokens or work moving to another agent/machine: `/handoff`. `/compact` sparingly.
-- Plans: extremely concise, sacrifice grammar; end with a list of unresolved questions, if any.
+- Honor explicit model/effort requests; avoid switching model/effort mid-task.
+- Tests must assert observable behavior, never mirror implementation (no tautological tests). Fix repeated mistakes with lint rules, types, hooks, or scripts.
+- New task: `/clear` (or new thread). Near ~100k tokens or handing off across agents/machines: `/handoff`. Use `/compact` sparingly.
+- Plans: concise technical specs; end with unresolved questions only if any exist.
 
 ## Compact instructions
-Preserve the active goal, exact project/machine, constraints, changed paths, decisions, verification outcomes, unresolved failures, blockers and next action. Drop repeated narration and raw logs; keep detailed logs on disk and link them. Never drop safety requirements. Start a fresh session (/clear) for unrelated work; resume the exact session for corrections.
+Preserve: active goal, project/machine, constraints, changed paths, decisions, exact verification outcomes, failures, blockers, and next action. Drop narration and raw logs (link log paths on disk instead). Never drop safety rules.
 
 ## Git safety
-`includeGitInstructions` is off to save ~1.5k tokens per request; these lines replace it. Never change git config. Never use `--force`, `reset --hard`, `checkout .`, `restore .`, `clean -f`, `branch -D`, `--no-verify` or `--amend` unless asked; after a failed pre-commit hook, fix, re-stage and make a new commit. Stage files by name, not `git add -A`. Never commit secrets. Use `gh` for GitHub; `file-pr` and `caveman-commit` skills give PR/commit format.
+`includeGitInstructions` is off (~1.5k token saving per request). Never change git config. Never use `--force`, `reset --hard`, `checkout .`, `restore .`, `clean -f`, `branch -D`, `--no-verify`, or `--amend` unless asked. After a failed pre-commit hook, fix, re-stage, and create a new commit. Stage files by name, not `git add -A`. Use `gh` for GitHub.

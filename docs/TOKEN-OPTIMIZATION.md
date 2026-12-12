@@ -2,27 +2,33 @@
 
 This setup cuts token waste across prompt overhead, tool output, research ingestion, turn round-trips, and response verbosity without deleting signal or weakening verification.
 
-## 1. Zero-Cost Skill Discovery (`router/skill-router.js` + `skillOverrides`)
+## 1. Zero-Cost Skill Discovery (`router/skill-router.js` v3 + `skillOverrides` + Managed Codex List)
 
-Shipping 180+ skill descriptions in every system prompt bloats every turn before you type a word.
+Shipping 200+ skill descriptions in every system prompt costs ~16,400+ tokens on every turn across tools before you type a word.
 
-- **System prompt suppression (`configs/claude/settings.json`):**
-  - `skillListingMaxDescChars: 250` caps description length.
-  - `disableBundledSkills: true` stops unused built-in skill catalogs from loading.
-  - `skillOverrides` marks ~195 specialized skills as `user-invocable-only` or `name-only`, removing bulky descriptions from the baseline prompt.
+- **Claude Code (`configs/claude/settings.json` + `link-agents`):**
+  - `skillListingMaxDescChars: 120` caps any remaining description length.
+  - `disableBundledSkills: true` stops built-in skill catalogs from loading.
+  - `skillOverrides` marks all 202 library skills as `user-invocable-only` (`unhiddenLibSkills=0`), automatically kept in sync by `link-agents.ps1` / `link-agents.sh` and `install.mjs`.
+- **Codex (`configs/codex/config.toml` + `link-agents`):**
+  - `# BEGIN MANAGED SKILLS` ... `# END MANAGED SKILLS` disables all 202 library `SKILL.md` files (`enabled = false`) from static injection while keeping them routable via hook.
+- **OpenCode (`hooks/opencode/skill-router.ts`):**
+  - Rewrites `skill` tool description to point directly to `~/.agents/skills/<name>/SKILL.md` and injects matched skills per prompt via `chat.message`.
+- **Antigravity (`configs/gemini/plugins/dev-efficiency/`):**
+  - `PreInvocation` runs `skill-router.js --antigravity` once on the initial prompt (`invocationNum === 0`).
 - **Cold archive (`skills-archive/hermes/INDEX.md`):**
   - 331 specialized Hermes skills are stored outside the active skill folders and indexed in a one-line-per-skill `INDEX.md`. Agents search `INDEX.md` only when no active skill fits (0 baseline tokens).
-- **Dynamic per-prompt injection (`router/skill-router.js`):**
-  - Runs on `UserPromptSubmit` in Claude Code (`configs/claude/settings.json`) and Codex (`configs/codex/hooks.json`), or via `node ~/.claude/hooks/skill-router.js --query "<task>"` for T3 Code, OpenCode, and Antigravity.
-  - Injects at most 3 skill pointers (`MAX = 3`) per prompt, deduplicated per session (`os.tmpdir()/claude-skill-router`), and emits **0 tokens** on trivial or everyday coding prompts.
+- **Dynamic per-prompt injection (`router/skill-router.js` v3):**
+  - Indexes frontmatter in a cached `index-v3.json`, strips code blocks/stack traces/negations, filters pure definitional questions, deduplicates conflict groups, applies workspace repo boosts, and injects at most `MAX = 2` matched skill pointers per prompt (**0 tokens** on trivial prompts).
 
 ## 2. Shell Output Compression (`rtk-ai/rtk`)
 
 Long test logs, git diffs, directory trees, and build output are one of the largest sources of context bloat.
 
-- **Claude Code (`PreToolUse`):** `rtk hook claude` rewrites `Bash` calls and filtered `PowerShell` commands (`git`, `gh`, `go`, `npm`, `npx`, `pnpm`, `cargo`, `docker`, `pytest`, `cat`).
+- **Claude Code (`PreToolUse`):** `rtk hook --ultra-compact claude` rewrites `Bash` calls and filtered `PowerShell` commands (`git`, `gh`, `go`, `npm`, `npx`, `pnpm`, `cargo`, `docker`, `pytest`, `cat`).
 - **Codex (`PreToolUse`):** `rtk hook codex` intercepts `^Bash$`.
-- **OpenCode (`hooks/opencode/rtk.ts`):** `tool.execute.before` runs `rtk rewrite` on `bash` and `shell` tool calls.
+- **Antigravity (`scripts/rtk-antigravity-hook.js`):** Windows-safe `PreToolUse` wrapper on `run_command` that applies `rtk hook --ultra-compact antigravity` strictly to single allowlisted CLI commands while passing through piped/chained commands and PowerShell cmdlets untouched.
+- **OpenCode (`hooks/opencode/rtk.ts`):** Windows-safe `tool.execute.before` plugin skipping multi-command chains and POSIX commands (`ls/grep/wc/tree/cat/find/head/tail`) that fail in PowerShell.
 - **Output cap:** `bashOutputMaxChars: 10000` in `configs/claude/settings.json` prevents runaway stdout dumps.
 - **Safety caveat:** Never parse compressed `rtk` output programmatically. Use `rtk proxy <cmd>` whenever exact formatting, full diagnostics, or JSON parsing is needed. On Windows PowerShell, skip `rtk ls`, `rtk grep`, `rtk wc`, and `rtk tree` (they require POSIX/Git Bash binaries).
 
@@ -37,9 +43,9 @@ Because every turn re-sends the entire conversation prefix, **extra turns and pr
 - **Session hygiene:**
   - Start a fresh session (`/clear` or a new thread) when switching to unrelated work.
   - Resume the exact project session for corrections instead of restarting cold.
-  - Configure `autoCompactWindow: 150000` in Claude `modelSettings` and `idleCompaction: "onReturn"` in T3 Code (`configs/t3-code/settings.json`).
+  - Configure `autoCompactWindow: 100000` in Claude `modelSettings` and `idleCompaction: "onReturn"` in T3 Code (`configs/t3-code/settings.json`).
   - Avoid automatic micro-compaction loops that rewrite early history and break prefix caches.
-- **Compact handoffs:** When compacting or reaching ~120k tokens (`/handoff`), preserve only goal, project/machine, constraints, changed paths, decisions, verification results, blockers, and next action. Keep bulky logs on disk and pass paths.
+- **Compact handoffs:** When compacting or reaching ~100k tokens (`/handoff`), preserve only goal, project/machine, constraints, changed paths, decisions, verification results, blockers, and next action. Keep bulky logs on disk and pass paths.
 
 ## 4. System-Prompt Bloat Removal
 
@@ -50,12 +56,11 @@ Every unused feature enabled by default adds recurring tokens on every turn:
 - `disableArtifact: true`, `enableArtifact: false`, `autoMemoryEnabled: false`, `promptSuggestionEnabled: false`, `awaySummaryEnabled: false`, `fastMode: false`.
 - `permissions.deny` blocks reading `node_modules/**`, `dist/**`, `*.min.js`, `*.min.css`, `*.map`, `*.lock`, `package-lock.json`, `pnpm-lock.yaml`, and disables unused tools (`NotebookEdit`, `Cron*`, `RemoteTrigger`, `PushNotification`, `DesignSync`, `Artifact*`).
 
-## 5. Response & Instruction Compression (`caveman`, `ponytail`)
+## 5. Lean Reply Contract & Minimal Plugin Overhead
 
-- **Claude Code & Codex plugins:** `caveman` (`CAVEMAN_DEFAULT_MODE: "ultra"`) and `ponytail` (`PONYTAIL_DEFAULT_MODE: "ultra"`) compress assistant prose and intermediate narration.
-- **Global rules reply contract (`rules/AGENTS.md`):** Answer first in plain language (3-6 short lines), no filler, hype, repetition, or unasked recaps.
-- **`caveman-compress` skill:** Compresses bloated `CLAUDE.md`, `AGENTS.md`, or memory files without losing rules.
-- **Clarity floor:** Compression never overrides security clarity, uncertainty caveats, file paths, or verification evidence.
+- **Plain technical English, zero AI slop (`rules/AGENTS.md`):** Result/next action first in plain technical English, 3–6 crisp lines by default, silent between routine calls, no filler, recaps, or broken-grammar mode chatter.
+- **Lean plugin defaults:** Only language servers (`typescript-lsp`, `gopls-lsp`) and Antigravity's `dev-efficiency` plugin are enabled by default; optional prose/skill plugins (`caveman`, `ponytail`, `humanizer`, `i-have-adhd`) stay disabled unless explicitly enabled so they do not inflate baseline system prompts.
+- **Clarity floor:** Brevity never overrides security clarity, uncertainty caveats, file paths, symbols, errors, or verification evidence.
 
 ## 6. Off-Context Code Intelligence & Research
 
@@ -80,4 +85,6 @@ Instead of reading whole files or pasting web docs into context:
   - `hooks/claude/statusline.js` + `hooks/claude/caveman-statusline.ps1` show model, effort, context bar/tokens, 5h/7d rate-limit windows, prompt cache hit ratio, and cost.
   - Codex `[tui].status_line` surfaces context used, token count, and 5h/weekly limits.
   - T3 Code `threadDetailsUsageEnabled: true` + `mod+u` usage dashboard.
-- **Token auditing (`scripts/token-audit.js`):** Run `node ~/.agents/scripts/token-audit.js [days]` to inspect Claude Code transcripts for cache rewrites (idle expiry, compaction, mid-thread model/config changes) and top token-consuming tool results.
+- **Token & environment auditing (`scripts/token-audit.js`):**
+  - `node ~/.agents/scripts/token-audit.js --env`: Audits `AGENTS.md` sync across Claude/Codex/OpenCode/Antigravity, raw frontmatter token savings, unhidden Claude/Codex skills, active plugins, and MCP servers.
+  - `node ~/.agents/scripts/token-audit.js [days]`: Scans Claude Code transcripts for cache rewrites (idle expiry, compaction, mid-thread model/config changes) and top token-consuming tool results.
