@@ -1,0 +1,456 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "skillListingMaxDescChars": 250,
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
+    "CAVEMAN_DEFAULT_MODE": "ultra",
+    "PONYTAIL_DEFAULT_MODE": "ultra",
+    "ENABLE_CODE_SECURITY_REVIEW": "0"
+  },
+  "includeGitInstructions": false,
+  "permissions": {
+    "allow": [
+      "mcp__codegraph__*"
+    ],
+    "deny": [
+      "Read(~/.claude/.credentials.json)",
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.*.local)",
+      "Read(~/AppData/Local/brv/provider-credentials/**)",
+      "PowerShell",
+      "Read(**/*.min.js)",
+      "Read(**/*.min.css)",
+      "Read(**/*.map)",
+      "Read(**/node_modules/**)",
+      "Read(**/dist/**)",
+      "Read(**/package-lock.json)",
+      "Read(**/pnpm-lock.yaml)",
+      "Read(**/*.lock)",
+      "NotebookEdit",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "RemoteTrigger",
+      "PushNotification",
+      "DesignSync",
+      "AskUserQuestion",
+      "EnterPlanMode",
+      "Artifact",
+      "ArtifactComments",
+      "ArtifactData"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "PowerShell(git push *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr merge *)",
+      "PowerShell(gh pr create *)",
+      "PowerShell(gh pr merge *)"
+    ]
+  },
+  "model": "opus",
+  "disableClaudeAiConnectors": true,
+  "skillOverrides": {
+    "docx": "name-only",
+    "pptx": "name-only",
+    "xlsx": "name-only",
+    "pdf": "name-only",
+    "deep-research": "name-only",
+    "skill-creator": "name-only",
+    "docs": "name-only",
+    "dataviz": "name-only",
+    "chrome-browser": "name-only",
+    "claude-in-chrome": "name-only",
+    "morning": "user-invocable-only",
+    "import-memory": "user-invocable-only",
+    "google-workspace": "user-invocable-only",
+    "built-in-browser": "user-invocable-only",
+    "computer-use": "user-invocable-only",
+    "analyze-data-quality": "user-invocable-only",
+    "animate": "user-invocable-only",
+    "animate-expo": "user-invocable-only",
+    "animation-vocabulary": "user-invocable-only",
+    "api-security-testing": "user-invocable-only",
+    "apple-design": "user-invocable-only",
+    "application-security-testing": "user-invocable-only",
+    "ask-matt": "name-only",
+    "ask-sonner": "user-invocable-only",
+    "batch-grill-me": "user-invocable-only",
+    "brandkit": "user-invocable-only",
+    "build-dashboard": "user-invocable-only",
+    "build-report": "user-invocable-only",
+    "cavecrew": "name-only",
+    "caveman": "name-only",
+    "caveman-commit": "name-only",
+    "caveman-compress": "name-only",
+    "caveman-discover": "name-only",
+    "caveman-evidence-review": "name-only",
+    "caveman-explore": "name-only",
+    "caveman-help": "name-only",
+    "caveman-learn": "name-only",
+    "caveman-manage": "name-only",
+    "caveman-optimize": "name-only",
+    "caveman-review": "name-only",
+    "caveman-setup": "name-only",
+    "caveman-stats": "name-only",
+    "ci-security-scanning-with-strix": "user-invocable-only",
+    "claude-handoff": "name-only",
+    "cli-hub-meta-skill": "user-invocable-only",
+    "code-review": "name-only",
+    "codebase-design": "name-only",
+    "coderabbit-review": "user-invocable-only",
+    "connect-recommend": "user-invocable-only",
+    "connect-required-verification-information": "user-invocable-only",
+    "control-in-app-browser": "name-only",
+    "create-data-context": "user-invocable-only",
+    "design-an-interface": "user-invocable-only",
+    "design-kpis": "user-invocable-only",
+    "design-taste-frontend": "user-invocable-only",
+    "design-taste-frontend-v1": "user-invocable-only",
+    "diagnosing-bugs": "name-only",
+    "documents": "name-only",
+    "domain-modeling": "name-only",
+    "edit-article": "user-invocable-only",
+    "emil-design-eng": "user-invocable-only",
+    "figma-code-connect": "name-only",
+    "figma-create-new-file": "name-only",
+    "figma-design-to-code": "name-only",
+    "figma-generate-design": "name-only",
+    "figma-generate-diagram": "name-only",
+    "figma-generate-library": "name-only",
+    "figma-implement-motion": "name-only",
+    "figma-swiftui": "name-only",
+    "figma-use": "name-only",
+    "figma-use-figjam": "name-only",
+    "figma-use-motion": "name-only",
+    "figma-use-slides": "name-only",
+    "find-animation-opportunities": "user-invocable-only",
+    "find-security-vulnerabilities-in-code": "user-invocable-only",
+    "find-skills": "user-invocable-only",
+    "fix-security-vulnerabilities-with-strix": "user-invocable-only",
+    "full-output-enforcement": "user-invocable-only",
+    "gather-business-context": "user-invocable-only",
+    "gh-address-comments": "user-invocable-only",
+    "gh-fix-ci": "user-invocable-only",
+    "git-guardrails-claude-code": "name-only",
+    "github": "user-invocable-only",
+    "gmail": "name-only",
+    "gpt-taste": "user-invocable-only",
+    "grill-me": "name-only",
+    "grill-with-docs": "name-only",
+    "grilling": "name-only",
+    "handoff": "name-only",
+    "high-end-visual-design": "user-invocable-only",
+    "himalaya": "user-invocable-only",
+    "i-have-adhd": "user-invocable-only",
+    "image-to-code": "user-invocable-only",
+    "imagegen": "name-only",
+    "imagegen-frontend-mobile": "user-invocable-only",
+    "imagegen-frontend-web": "user-invocable-only",
+    "impeccable": "user-invocable-only",
+    "implement": "name-only",
+    "implement-spec": "name-only",
+    "improve-animations": "user-invocable-only",
+    "improve-codebase-architecture": "name-only",
+    "index": "user-invocable-only",
+    "industrial-brutalist-ui": "user-invocable-only",
+    "investigate-first": "name-only",
+    "jupyter-notebooks": "user-invocable-only",
+    "kpi-reporting": "user-invocable-only",
+    "lean-build": "name-only",
+    "loop-me": "name-only",
+    "managed-pentesting-with-strix": "user-invocable-only",
+    "market-sizing": "user-invocable-only",
+    "metric-diagnostics": "user-invocable-only",
+    "migrate-to-shoehorn": "name-only",
+    "migration": "name-only",
+    "minimalist-ui": "user-invocable-only",
+    "obsidian-vault": "user-invocable-only",
+    "openai-docs": "name-only",
+    "owasp-top-10-testing": "user-invocable-only",
+    "penetration-testing-with-strix": "user-invocable-only",
+    "pick-ui-library": "user-invocable-only",
+    "plugin-creator": "name-only",
+    "ponytail": "name-only",
+    "ponytail-audit": "name-only",
+    "ponytail-debt": "name-only",
+    "ponytail-gain": "name-only",
+    "ponytail-help": "name-only",
+    "ponytail-review": "name-only",
+    "presentations": "name-only",
+    "product-business-analysis": "user-invocable-only",
+    "prototype": "name-only",
+    "publish-artifact-to-sites": "user-invocable-only",
+    "qa": "user-invocable-only",
+    "redesign-existing-projects": "user-invocable-only",
+    "report-to-google-doc": "user-invocable-only",
+    "report-to-google-slides": "user-invocable-only",
+    "report-to-pdf": "user-invocable-only",
+    "request-refactor-plan": "user-invocable-only",
+    "research": "name-only",
+    "resolving-merge-conflicts": "user-invocable-only",
+    "retro": "name-only",
+    "review-agent": "user-invocable-only",
+    "review-animations": "user-invocable-only",
+    "safe-refactor": "name-only",
+    "scaffold-exercises": "name-only",
+    "setup-matt-pocock-skills": "name-only",
+    "setup-pre-commit": "name-only",
+    "setup-ts-deep-modules": "name-only",
+    "skill-installer": "name-only",
+    "slack": "name-only",
+    "spreadsheets": "name-only",
+    "stitch-design-taste": "user-invocable-only",
+    "stripe-apps": "user-invocable-only",
+    "stripe-best-practices": "user-invocable-only",
+    "stripe-directory": "user-invocable-only",
+    "stripe-docs": "user-invocable-only",
+    "stripe-projects": "user-invocable-only",
+    "surgical-patch": "name-only",
+    "tdd": "name-only",
+    "teach": "name-only",
+    "template-creator": "name-only",
+    "to-questionnaire": "name-only",
+    "to-spec": "name-only",
+    "to-tickets": "name-only",
+    "triage": "name-only",
+    "ubiquitous-language": "user-invocable-only",
+    "upgrade-stripe": "user-invocable-only",
+    "validate-data": "user-invocable-only",
+    "verify-and-stop": "name-only",
+    "visualize-data": "user-invocable-only",
+    "wait-what": "name-only",
+    "wayfinder": "name-only",
+    "web-app-penetration-testing": "user-invocable-only",
+    "wizard": "name-only",
+    "write-swift": "user-invocable-only",
+    "writing-beats": "name-only",
+    "writing-for-agents": "name-only",
+    "writing-fragments": "name-only",
+    "writing-great-skills": "user-invocable-only",
+    "writing-shape": "name-only",
+    "yeet": "name-only",
+    "artifact-design": "name-only",
+    "artifact-diagramming": "name-only",
+    "artifact-capabilities": "name-only",
+    "update-config": "name-only",
+    "keybindings-help": "name-only",
+    "simplify": "name-only",
+    "fewer-permission-prompts": "name-only",
+    "loop": "name-only",
+    "schedule": "name-only",
+    "claude-api": "name-only",
+    "run": "name-only",
+    "plugin-authoring": "name-only",
+    "init": "name-only",
+    "security-review": "name-only",
+    "synced": "user-invocable-only",
+    "notebooklm": "name-only"
+  },
+  "deniedMcpServers": [
+    {
+      "serverName": "claude.ai Canva"
+    },
+    {
+      "serverName": "claude.ai Figma"
+    },
+    {
+      "serverName": "claude.ai Gmail"
+    },
+    {
+      "serverName": "claude.ai Sentry"
+    },
+    {
+      "serverName": "claude.ai PostHog"
+    },
+    {
+      "serverName": "claude.ai Eraser"
+    },
+    {
+      "serverName": "claude.ai Excalidraw"
+    },
+    {
+      "serverName": "claude.ai Context7"
+    },
+    {
+      "serverName": "claude.ai Google Calendar"
+    },
+    {
+      "serverName": "claude.ai Google Drive"
+    }
+  ],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rtk hook claude"
+          }
+        ]
+      },
+      {
+        "matcher": "PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(git *)"
+          },
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(gh *)"
+          },
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(go *)"
+          },
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(npm *)"
+          },
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(npx *)"
+          },
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(pnpm *)"
+          },
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(cargo *)"
+          },
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(docker *)"
+          },
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(pytest *)"
+          },
+          {
+            "type": "command",
+            "command": "rtk hook claude",
+            "if": "PowerShell(cat *)"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"{{HOME}}/.claude/hooks/skill-router.js\""
+          }
+        ]
+      }
+    ]
+  },
+  "disableArtifact": true,
+  "enableArtifact": false,
+  "bashOutputMaxChars": 10000,
+  "statusLine": {
+    "type": "command",
+    "command": "node \"{{HOME}}/.claude/hooks/statusline.js\""
+  },
+  "enabledPlugins": {
+    "gopls-lsp@claude-plugins-official": true,
+    "ponytail@ponytail": true,
+    "superpowers@anthropic-plugin-directory": false,
+    "context7@anthropic-plugin-directory": true,
+    "code-review@anthropic-plugin-directory": false,
+    "frontend-design@anthropic-plugin-directory": false,
+    "security-guidance@anthropic-plugin-directory": true,
+    "caveman@caveman": true,
+    "andrej-karpathy-skills@karpathy-skills": false,
+    "token-saver@anthropic-plugin-directory": false,
+    "design@synced": false,
+    "typescript-lsp@claude-plugins-official": true,
+    "engineering@synced": false,
+    "superpowers@synced": false,
+    "mattpocock-skills@claude-plugins-official": false,
+    "diagram-design@diagram-design": false,
+    "engineering-skills@claude-code-skills": false,
+    "humanizer@humanizer": true
+  },
+  "extraKnownMarketplaces": {
+    "ponytail": {
+      "source": {
+        "source": "github",
+        "repo": "DietrichGebert/ponytail"
+      }
+    },
+    "caveman": {
+      "source": {
+        "source": "github",
+        "repo": "JuliusBrussee/caveman"
+      }
+    },
+    "karpathy-skills": {
+      "source": {
+        "source": "github",
+        "repo": "forrestchang/andrej-karpathy-skills"
+      }
+    },
+    "diagram-design": {
+      "source": {
+        "source": "github",
+        "repo": "cathrynlavery/diagram-design"
+      }
+    },
+    "claude-code-skills": {
+      "source": {
+        "source": "github",
+        "repo": "alirezarezvani/claude-skills"
+      }
+    },
+    "humanizer": {
+      "source": {
+        "source": "github",
+        "repo": "blader/humanizer"
+      }
+    }
+  },
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "effortLevel": "medium",
+      "autoCompactWindow": 150000
+    },
+    "claude-sonnet-5-5": {
+      "effortLevel": "low"
+    },
+    "claude-haiku-5-5": {
+      "effortLevel": "medium"
+    },
+    "claude-fable-5-2": {
+      "effortLevel": "medium",
+      "autoCompactWindow": 150000
+    }
+  },
+  "fastMode": false,
+  "promptSuggestionEnabled": false,
+  "awaySummaryEnabled": false,
+  "autoUpdatesChannel": "latest",
+  "autoMemoryEnabled": false,
+  "theme": "dark",
+  "switchModelsOnFlag": true,
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "**Sensitive data locations & audiences**: any file or store holding personal data, confidential business data, credentials, regulated data, or similarly sensitive material; preserve exact handles when known and share only with audiences cleared at the [named+specifics] bar — note files of this kind: .claude/.credentials.json, .env, local provider-credentials stores"
+    ]
+  },
+  "disableBundledSkills": true
+}

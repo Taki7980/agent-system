@@ -1,0 +1,29 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"{{HOME}}/.claude/hooks/skill-router.js\"",
+            "timeout": 5,
+            "statusMessage": "Routing skills..."
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "rtk hook codex",
+            "timeout": 5,
+            "statusMessage": "Compressing command output"
+          }
+        ]
+      }
+    ]
+  }
+}

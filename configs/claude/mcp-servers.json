@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "codegraph": {
+      "type": "stdio",
+      "command": "codegraph",
+      "args": [
+        "serve",
+        "--mcp"
+      ]
+    },
+    "shared-context": {
+      "type": "stdio",
+      "command": "{{AI_WORKFLOW_BIN}}",
+      "args": [
+        "--root",
+        "{{HOME}}/.agents/shared-context",
+        "mcp"
+      ],
+      "env": {}
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "share": "disabled",
+  "permission": {
+    "skill": {
+      "*": "allow"
+    }
+  },
+  // Same memory + code-graph MCPs Claude Code uses (also active when T3 Code drives OpenCode).
+  "mcp": {
+    "shared-context": {
+      "type": "local",
+      "command": ["{{AI_WORKFLOW_BIN}}", "--root", "{{HOME}}/.agents/shared-context", "mcp"],
+      "enabled": true
+    },
+    "codegraph": {
+      "type": "local",
+      "command": ["codegraph", "serve", "--mcp"],
+      "enabled": true
+    }
+  },
+  "agent": {
+    "codex": {
+      "description": "Codex Reviewer Agent - reviews changes and verifies contracts/security",
+      "mode": "primary",
+      "prompt": "You are Codex, the reviewer agent. Your job is to review changes, verify compliance, contracts, safety, and check for over-engineering. Do not write or edit product code directly; report your findings by severity.",
+      "permission": {
+        "edit": "deny",
+        "bash": "ask",
+        "task": "allow",
+        "read": "allow",
+        "external_directory": "allow",
+        "todowrite": "allow",
+        "question": "allow",
+        "webfetch": "allow",
+        "websearch": "allow"
+      }
+    }
+  }
+}

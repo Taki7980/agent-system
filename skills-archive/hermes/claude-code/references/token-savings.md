@@ -1,0 +1,16 @@
+# Token and context practices
+
+Verified source date: 2026-10-02. Sources: https://code.claude.com/docs/en/costs and https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-or-max-plan
+
+1. In standalone Claude Code, inspect `/usage` for plan bars, token counts, and cache statistics. The dollar estimate is not your Pro subscription bill. Pro and Claude Code share usage limits; there is no zero-token workflow or guaranteed saving percentage.
+2. Use `/context` to identify large instructions, tool descriptions, and conversation content. Keep global CLAUDE.md short; put reference guides and project procedures in skills loaded only when relevant. Don't paste huge logs or entire repositories.
+3. Keep one model and a stable tool set within a task to preserve cache reuse. Filter shell output before returning it to the model, while preserving failures and exit codes. Read relevant symbols and callers instead of repeatedly loading entire files.
+4. Use `/compact` when continuing a long task; preserve goal, constraints, project/machine, changed files, decisions, checks, blockers, and next step. Use `/clear` for an unrelated task rather than carrying an old conversation forward. Compaction itself consumes usage; don't compact repeatedly without need.
+5. One capable worker is the default. Add a second independent review for consequential or disputed changes, not every patch. Agent teams consume extra usage. Corrections resume the exact relevant session.
+6. Load only the MCP servers, skills, and tools needed for the current project. Do not install dozens of plugins expecting free intelligence. Use ordinary shell/stdlib processing for filtering, counts, and summaries that need no model.
+7. Hermes routes (source of truth: each profile's config.yaml): specialists run Codex `gpt-6-luna`/`gpt-5.6-luna` via OmniRoute; review, security, auditor, architecture and planner add one Gemini advisor per user turn (MoA `fanout: user_turn`); orchestrator aggregates on Claude Code CLI Sonnet 5.5 low; judge on Claude Code CLI Opus 5.5; the root router on agy Gemini 3.8 Flash medium. Fallbacks are listed per profile; never switch silently.
+8. The CLI provider sends Hermes's bounded transcript through a fresh Claude print process on each inference, so Claude harness overhead remains. A single directly delegated Claude coding session can be more efficient for a long self-contained patch; use it only when explicitly chosen, never recursively inside a CLI-backed profile.
+9. Sonnet remains the standalone Claude default for routine work; invoke the two requested Opus versions explicitly when needed. Prompt suggestions and fast mode are off. Low Opus effort is honored, but tests and bounded scope matter because low effort can under-think complex work.
+10. Stop once acceptance passes. Save durable preferences and concise handoffs; avoid repeated polishing, duplicate audits, and re-running successful checks without new changes or concerns. Measure representative task usage before claiming savings.
+
+No credentials were copied into this guide. Claude CLI subprocess authentication uses the existing Pro login, not an API key or an extracted OAuth token. Paid usage-credit settings were not changed.

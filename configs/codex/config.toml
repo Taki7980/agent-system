@@ -1,0 +1,64 @@
+model_reasoning_effort = "medium"
+project_doc_fallback_filenames = ["CLAUDE.md"]
+approvals_reviewer = "auto_review"
+
+[tui]
+status_line = ["model-with-reasoning", "context-used", "context-window-size", "used-tokens", "five-hour-limit", "weekly-limit", "git-branch"]
+terminal_title = ["spinner", "project", "model", "status", "task-progress"]
+screen_reader_detection_done = true
+
+[marketplaces.ponytail]
+source_type = "git"
+source = "https://github.com/DietrichGebert/ponytail.git"
+
+[marketplaces.i-have-adhd]
+source_type = "git"
+source = "https://github.com/ayghri/i-have-adhd.git"
+ref = "main"
+
+[plugins."ponytail@ponytail"]
+enabled = true
+
+[plugins."i-have-adhd@i-have-adhd"]
+enabled = true
+
+# library copies duplicate the ponytail / i-have-adhd plugins' own skills; other tools still use them
+[[skills.config]]
+path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail{{SEP}}SKILL.md'
+enabled = false
+
+[[skills.config]]
+path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-audit{{SEP}}SKILL.md'
+enabled = false
+
+[[skills.config]]
+path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-debt{{SEP}}SKILL.md'
+enabled = false
+
+[[skills.config]]
+path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-gain{{SEP}}SKILL.md'
+enabled = false
+
+[[skills.config]]
+path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-help{{SEP}}SKILL.md'
+enabled = false
+
+[[skills.config]]
+path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}ponytail-review{{SEP}}SKILL.md'
+enabled = false
+
+[[skills.config]]
+path = '{{AGENTS_SKILLS_NATIVE}}{{SEP}}i-have-adhd{{SEP}}SKILL.md'
+enabled = false
+
+[mcp_servers.shared-context]
+command = "{{AI_WORKFLOW_BIN}}"
+args = ["--root", "{{HOME}}/.agents/shared-context", "mcp"]
+
+[mcp_servers.codegraph]
+command = "codegraph"
+args = ["serve", "--mcp"]
+
+[mcp_servers.ai-workflow]
+command = "{{AI_WORKFLOW_BIN}}"
+args = ["mcp"]

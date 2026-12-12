@@ -1,0 +1,12 @@
+.DS_Store
+Thumbs.db
+*.bak
+*.bak-*
+*.log
+.env
+.env.*
+node_modules/
+__pycache__/
+capture-state.json
+memory.jsonl
+sg.exe
