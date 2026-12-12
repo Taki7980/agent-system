@@ -43,7 +43,7 @@ Canonical copy: `~/.agents/AGENTS.md`. Every agent loads it (Claude by import; C
 - Old Hermes skills and profile notes are archived, not loaded: search `~/.agents/skills-archive/hermes/INDEX.md` when no installed skill fits.
 - Use RTK for noisy human-readable command output. Use `rtk proxy <cmd>` for exact/parseable output or omitted diagnostics; never parse compressed output. In PowerShell skip `rtk ls/grep/wc/tree`: those need Git Bash binaries.
 - Skills: one library at `~/.agents/skills`. Install new skills there, then run `link-agents.ps1` or `link-agents.sh` (see top). Never copy a skill into a per-tool folder.
-- Code context: in repos with `ai-workspace/`, add the `ai-workflow` MCP per project (`.mcp.json`, not global) and prefer its `context`/`search` (bounded evidence) over wide reads; `compress` for noisy output.
+- Code context: in repos with `ai-workspace/`, add the `ai-workflow` (V3) MCP per project (`.mcp.json`, not global) and prefer its `brief`/`context`/`search` (bounded evidence) and `compress` over wide reads; when `code-review-graph` is available, use `ai-workflow graph sync` and `code-review-graph query`/`impact` for callers and blast radius.
 - Skill router: Claude gets skill hints automatically. Other agents: for non-trivial tasks run `node ~/.claude/hooks/skill-router.js --query "<task>"` and Read only the listed SKILL.md files.
 - Before choosing a stack for a new project, designing UI without an existing design system, or preparing a commit/PR, read `~/.agents/preferences.md`. Existing project choices always win.
 

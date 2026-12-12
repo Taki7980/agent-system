@@ -428,6 +428,7 @@ function main() {
   const warnings = [];
   const hasRtk = Boolean(findBinary('rtk'));
   const hasCodegraph = Boolean(findBinary('codegraph'));
+  const hasCrg = Boolean(findBinary('code-review-graph'));
   const aiWorkflowBin = resolveAiWorkflowCmd();
   const hasAiWorkflow = aiWorkflowBin !== 'ai-workflow' || Boolean(findBinary('ai-workflow'));
 
@@ -668,12 +669,16 @@ function main() {
     }
   }
 
+  if (!hasCrg) {
+    warnings.push('code-review-graph binary not found (optional for CRG AST graph & ai-workflow graph sync): install via "uv tool install code-review-graph" or "pip install code-review-graph".');
+  }
+
   console.log(`\nSummary:`);
   console.log(`- Active skill files synced: ${activeFilesCopied}; Archive files synced: ${archiveFilesCopied}`);
   if (opts.tools.has('claude')) {
     console.log(`- Claude skill links: ${linkStats.linked} added, ${linkStats.unlinked} cleaned, ${linkStats.skipped.length} native plugin overrides kept`);
   }
-  console.log(`- CLIs detected: rtk=${hasRtk ? 'yes' : 'no'}, ai-workflow=${hasAiWorkflow ? 'yes' : 'no'}, codegraph=${hasCodegraph ? 'yes' : 'no'}`);
+  console.log(`- CLIs detected: rtk=${hasRtk ? 'yes' : 'no'}, ai-workflow=${hasAiWorkflow ? 'yes' : 'no'}, code-review-graph=${hasCrg ? 'yes' : 'no'}, codegraph=${hasCodegraph ? 'yes' : 'no'}`);
   if (warnings.length) {
     console.log(`\nNotes / Next steps:`);
     for (const w of warnings) console.log(`  * ${w}`);

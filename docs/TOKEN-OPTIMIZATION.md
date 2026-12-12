@@ -61,8 +61,9 @@ Every unused feature enabled by default adds recurring tokens on every turn:
 
 Instead of reading whole files or pasting web docs into context:
 
-- **`codegraph` MCP (`@colbymchenry/codegraph`):** Answers symbol definition, caller, and graph queries structurally without dumping entire modules.
-- **`ai-workflow` V3 MCP (`Taki7980/Ai-workflow-V3`):** Provides `brief`, `context`, `search`, `route`, `compress`, and `verify` in repos with `ai-workspace/` (configured per project via `.mcp.json`, not globally). Uses BM25 + git co-change priors to retrieve bounded symbol windows instead of full files.
+- **AI Workflow V3 (`Taki7980/Ai-workflow-V3`):** Go-first control plane and MCP server (`brief`, `context`, `route`, `search`, `compress`, `verify`, `memory`, `replay`) configured globally for `shared-context` (`--root ~/.agents/shared-context mcp`) and per project via `.mcp.json` in repos with `ai-workspace/`. Uses deterministic lane/risk routing, BM25 + file-level + git change-history symbol ranking, hard context budgets, one-line `co_changed_files` reminders, and `compress` output bounding to return targeted symbol windows instead of wide file dumps.
+- **Code Review Graph (`code-review-graph` / CRG):** Persistent incremental Tree-sitter AST knowledge graph (`build`, `update`, `query callers_of/callees_of/tests_for`, `impact`, `detect-changes`, `dead-code`; skill at `skills-archive/hermes/code-review-graph/SKILL.md`). Replaces recursive greps and multi-file reads for dependency/caller/impact lookup, and integrates directly into AI Workflow V3 via `ai-workflow graph sync` (with freshness checks so stale graphs are rejected).
+- **`codegraph` MCP (`@colbymchenry/codegraph`):** Lightweight symbol-definition and caller MCP server configured across Claude Code, Codex, and OpenCode.
 - **Shared memory (`memory/` + `shared-context` MCP):**
   - `memory/memory-recall.js`: Deterministic `UserPromptSubmit` hook scoring `memory.jsonl` against prompt terms + project folder name, capped at `MAX_CHARS = 1200` (0 LLM calls, 0 tokens if nothing matches).
   - `memory/memory-capture.js`: Background `SessionEnd`/`PreCompact` worker using free OpenCode models (`deepseek-v4.1-flash-free`, `glm-5.3-flash-free`) to distill at most 10 durable facts (costs 0 primary subscription tokens).

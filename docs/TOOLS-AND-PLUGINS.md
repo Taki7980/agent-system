@@ -27,7 +27,7 @@ Required for `rtk hook claude`, `rtk hook codex`, and OpenCode's `hooks/opencode
 - **Verify:** `rtk --version` and `rtk gain`.
 
 ### AI Workflow V3 (`Taki7980/Ai-workflow-V3`) — Context Engine & Shared Memory MCP
-Powers `shared-context` MCP (`~/.agents/shared-context`) and per-project `ai-workflow` MCP (`brief`, `context`, `search`, `verify`, `compress`).
+A Go-first, agent-agnostic control plane powering both the global `shared-context` MCP (`~/.agents/shared-context`) and per-project `ai-workflow` workspaces (`brief`, `context`, `route`, `search`, `verify`, `handoff`, `compress`, `memory`, `replay`).
 
 - **Windows (PowerShell):**
   ```powershell
@@ -37,7 +37,30 @@ Powers `shared-context` MCP (`~/.agents/shared-context`) and per-project `ai-wor
   ```bash
   curl -fsSL https://raw.githubusercontent.com/Taki7980/Ai-workflow-V3/main/install.sh | sh
   ```
-- **Verify:** `ai-workflow --help`.
+  Both installers verify the binary SHA-256 against release `SHA256SUMS`. Upgrade in place later with `ai-workflow update`.
+- **Verify:** `ai-workflow --help` and `ai-workflow version`.
+- **Per-project setup (inside repos using `ai-workspace/`):**
+  ```bash
+  ai-workflow setup
+  ai-workflow graph sync
+  claude mcp add ai-workflow -- ai-workflow --root /path/to/project mcp
+  ```
+
+### Code Review Graph (`code-review-graph` / CRG) — Persistent AST Graph & Blast Radius
+Persistent incremental Tree-sitter knowledge graph for zero-token-waste caller/callee navigation, test-coverage lookups, blast-radius analysis, and diff reviews (documented in `skills-archive/hermes/code-review-graph/SKILL.md`).
+
+- **Install:**
+  ```bash
+  uv tool install code-review-graph
+  # or:
+  pip install code-review-graph
+  ```
+- **Verify:** `code-review-graph --version`.
+- **Key commands:**
+  - `code-review-graph build` / `update` (build or incrementally refresh the Tree-sitter AST graph)
+  - `code-review-graph query callers_of|callees_of|tests_for|imports_of|importers_of <SYMBOL>`
+  - `code-review-graph impact` / `detect-changes` / `dead-code` / `status` / `wiki` / `visualize`
+- **AI Workflow V3 integration:** Run `ai-workflow graph sync` (check with `ai-workflow graph status`) so `ai-workflow brief` incorporates freshness-validated CRG structural graph evidence and warns if the graph becomes stale.
 
 ### CodeGraph (`@colbymchenry/codegraph`) — Structural Symbol Graph MCP
 Powers the `codegraph` MCP server across Claude Code, Codex, and OpenCode.

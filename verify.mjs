@@ -175,7 +175,7 @@ function main() {
   }
 
   // 6. Informational CLI inventory
-  const clis = ['rtk', 'ai-workflow', 'codegraph', 'claude', 'codex', 'opencode', 'ast-grep', 'nlm'];
+  const clis = ['rtk', 'ai-workflow', 'code-review-graph', 'codegraph', 'claude', 'codex', 'opencode', 'ast-grep', 'nlm'];
   const cliStatus = clis.map((c) => `${c}=${findBinary(c) ? 'found' : 'missing'}`).join(', ');
   console.log(`  [INFO] Active skills: ${activeCount}, Claude linked: ${claudeSkillCount}, Archived skills: ${archiveCount}`);
   console.log(`  [INFO] Companion CLIs: ${cliStatus}`);

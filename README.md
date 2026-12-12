@@ -1,8 +1,8 @@
 # agent-system
 
-A complete, portable AI agent operating system built around **one canonical skill and rule library (`~/.agents`)**, wired automatically into **Claude Code, OpenAI Codex, OpenCode, T3 Code, Antigravity/Gemini, and RTK**.
+A complete, portable AI agent operating system built around **one canonical skill and rule library (`~/.agents`)**, wired automatically into **Claude Code, OpenAI Codex, OpenCode, T3 Code, Antigravity/Gemini, and RTK**, and paired with **[AI Workflow V3](https://github.com/Taki7980/Ai-workflow-V3)** + **Code Review Graph (`code-review-graph` / CRG)** for bounded context retrieval and AST blast-radius analysis.
 
-Includes **513 skills** (182 active + 331 archived Hermes skills), a zero-LLM **BM25 + regex skill router**, **15 specialist role profiles**, **cross-tool token-optimization & precision playbooks**, and a **one-paste agent setup prompt** that installs and verifies everything automatically.
+Includes **513 skills** (182 active + 331 archived Hermes skills, including [`code-review-graph`](./skills-archive/hermes/code-review-graph/SKILL.md)), a zero-LLM **BM25 + regex skill router**, **15 specialist role profiles**, **cross-tool token-optimization & precision playbooks**, and a **one-paste agent setup prompt** that installs and verifies everything automatically.
 
 ---
 
@@ -28,16 +28,20 @@ Follow these steps carefully without cutting corners or skipping verification:
    - Adopt these working rules immediately (bounded reads, turn batching, `skill-router.js --query` on non-trivial tasks, `rtk proxy` when exact output is needed, and verification before claiming done).
 
 3. **Detect OS and installed tools:**
-   - Detect Windows / macOS / Linux and check which tools are already installed: `claude`, `codex`, `opencode`, `rtk`, `ai-workflow`, `codegraph`, `ast-grep`, and T3 Code (`~/.t3/userdata` or T3 Code desktop).
+   - Detect Windows / macOS / Linux and check which tools are already installed: `claude`, `codex`, `opencode`, `rtk`, `ai-workflow`, `code-review-graph`, `codegraph`, `ast-grep`, and T3 Code (`~/.t3/userdata` or T3 Code desktop).
 
 4. **Install missing companion CLIs (continue cleanly if an optional step fails or needs login):**
    - **RTK (`rtk-ai/rtk`):**
      - Windows: `winget install rtk-ai.rtk` (or `curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh` in Git Bash)
      - macOS/Linux: `brew install rtk-ai/tap/rtk` or `curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh`
      - NEVER run bare `cargo install rtk` (different crate). Use `--git https://github.com/rtk-ai/rtk --branch master` if building from source.
-   - **AI Workflow V3 (`ai-workflow`):**
+   - **AI Workflow V3 (`ai-workflow` — SHA-256-verified control plane & `shared-context` MCP):**
      - Windows PowerShell: `irm https://raw.githubusercontent.com/Taki7980/Ai-workflow-V3/main/install.ps1 | iex`
      - macOS/Linux: `curl -fsSL https://raw.githubusercontent.com/Taki7980/Ai-workflow-V3/main/install.sh | sh`
+     - Verify with `ai-workflow --help`. Inside any project repo, run `ai-workflow setup` (and `ai-workflow graph sync` when CRG is present).
+   - **Code Review Graph (`code-review-graph` / CRG — persistent Tree-sitter AST graph & blast-radius CLI):**
+     - `uv tool install code-review-graph` or `pip install code-review-graph`
+     - Verify with `code-review-graph --version`. Used directly (`query callers_of/callees_of/tests_for`, `impact`, `detect-changes`) and synced into AI Workflow V3 via `ai-workflow graph sync`.
    - **CodeGraph MCP (`@colbymchenry/codegraph`):**
      - `npm install -g @colbymchenry/codegraph`
    - **Optional `ast-grep`** (for the `ast-grep` archived skill): `winget install ast-grep.ast-grep` / `brew install ast-grep` / `npm install -g @ast-grep/cli`.
@@ -57,7 +61,7 @@ Follow these steps carefully without cutting corners or skipping verification:
    - Confirm both exit `0`.
 
 8. **Final report:**
-   - Summarize: files & counts installed, verification command outputs, companion CLIs installed vs missing, any tool needing restart (e.g., T3 Code, Claude Code) or authentication (e.g., NotebookLM `nlm login`), and remind me to personalize `~/.agents/preferences.md` (name, GitHub handle, stack/UI defaults).
+   - Summarize: files & counts installed, verification command outputs, companion CLIs installed vs missing (`rtk`, `ai-workflow`, `code-review-graph`, `codegraph`, `ast-grep`), any tool needing restart (e.g., T3 Code, Claude Code) or authentication (e.g., NotebookLM `nlm login`), how to onboard any repo with `ai-workflow setup && ai-workflow graph sync`, and remind me to personalize `~/.agents/preferences.md` (name, GitHub handle, stack/UI defaults).
 ````
 
 ---
@@ -100,7 +104,7 @@ Full guide: [`docs/TOKEN-OPTIMIZATION.md`](./docs/TOKEN-OPTIMIZATION.md)
 | **Prompt-Cache & Turn Discipline** | `rules/AGENTS.md` + `autoCompactWindow: 150000` + T3 `idleCompaction: "onReturn"` | Batches independent reads/checks into one turn, keeps model/effort/tools fixed per task, batches config edits to task end, and starts fresh threads for unrelated work. |
 | **System-Prompt Stripping** | `includeGitInstructions: false`, `disableClaudeAiConnectors: true`, `deniedMcpServers`, `permissions.deny` | Cuts ~1.5k/request built-in git instructions (replaced by compact rules), disables unused connectors/artifacts, and blocks reading `node_modules`, `dist`, `*.min.*`, `*.map`, and lockfiles. |
 | **Terse Modes** | `caveman` + `ponytail` (`ultra`), `caveman-compress`, 3–6 line reply discipline | Cuts output chatter and bloated prompt files while preserving file paths, security clarity, and evidence. |
-| **Off-Context Code & Research** | `codegraph` MCP, `ai-workflow` V3 MCP, `notebooklm` (`nlm_ask.py`), `memory/*.js` | Queries symbol graphs & BM25 context windows instead of full files; summarizes videos/PDFs off-context; runs zero-LLM prompt memory recall (`<= 1200` chars) and free-model background capture. |
+| **Off-Context Code & Research** | `ai-workflow` V3 (`brief`/`context`/`search`/`compress`), `code-review-graph` (CRG AST graph), `codegraph` MCP, `notebooklm` (`nlm_ask.py`), `memory/*.js` | Replaces wide reads and full-corpus greps with BM25 + git change-history symbol windows, persistent Tree-sitter caller/impact queries, off-context PDF/video digestion, and zero-LLM prompt memory recall (`<= 1200` chars). |
 | **Tiering & Auditing** | `CLAUDE_CODE_SUBAGENT_MODEL=sonnet`, medium/low defaults, `statusline.js`, `scripts/token-audit.js` | Routes routine subagents to Sonnet/free workers and spots cache invalidations or bloated tool outputs. |
 
 ---
@@ -117,6 +121,26 @@ Full guide: [`docs/ACCURACY-AND-PRECISION.md`](./docs/ACCURACY-AND-PRECISION.md)
 | **Role Separation (`profiles/`)** | 15 specialist contracts separating implementers, independent `testing`, dated-source `code-researcher`, read-only `review`/`security`, and binding `judge` verdicts. |
 | **No Code Truncation** | [`skills/full-output-enforcement`](./skills/full-output-enforcement/SKILL.md) bans `// ...`, `// rest of code`, and skeleton shortcuts whenever full files/implementations are requested. |
 | **Root-Cause & Bounded Edits** | Read callers, tests, and manifests before editing; make the smallest complete fix at the shared root cause; turn repeated mistakes into lint rules, types, hooks, or tests. |
+| **AST Blast-Radius & Freshness** | [`code-review-graph`](./skills-archive/hermes/code-review-graph/SKILL.md) (`query callers_of/callees_of/tests_for`, `impact`, `detect-changes`) synced via `ai-workflow graph sync`, plus `ai-workflow brief`/`verify` (`co_changed_files`, shell-free checks, run journals). |
+
+---
+
+## Core Code-Intelligence Stack: AI Workflow V3 + Code Review Graph
+
+Alongside the global hooks and skill library, this setup relies on two dedicated local tools for large and multi-repo codebases:
+
+- **[AI Workflow V3](https://github.com/Taki7980/Ai-workflow-V3) (`ai-workflow`):** A Go-first, agent-agnostic control plane (`brief`, `context`, `route`, `search`, `compress`, `verify`, `handoff`, `memory`, `replay`) plus an MCP server (`ai-workflow mcp`). It combines deterministic lane/risk routing, BM25 + file-level + git change-history symbol retrieval, `co_changed_files` edit reminders, shell-free `verify`, and global `shared-context` memory (`--root ~/.agents/shared-context mcp`).
+- **Code Review Graph (`code-review-graph` / CRG):** A persistent incremental Tree-sitter AST knowledge graph (`build`, `update`, `query`, `impact`, `detect-changes`, `dead-code`, `wiki`, `visualize`) with a dedicated skill at [`skills-archive/hermes/code-review-graph/SKILL.md`](./skills-archive/hermes/code-review-graph/SKILL.md). It answers caller/callee, test-coverage, and blast-radius queries structurally instead of flooding context with recursive greps.
+- **Together (`ai-workflow graph sync`):** Syncs the CRG AST graph with AI Workflow V3 freshness manifests so `ai-workflow brief` includes validated structural evidence and warns when the graph is stale.
+
+Onboard any project repository with:
+
+```bash
+cd /path/to/your-project
+ai-workflow setup
+ai-workflow graph sync
+claude mcp add ai-workflow -- ai-workflow --root /path/to/your-project mcp
+```
 
 ---
 
