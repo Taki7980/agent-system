@@ -18,6 +18,11 @@ const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 const MAX = 2;
 
 const CONFLICT_GROUPS = [
+  ['full-send', 'full-stop'],
+  ['catch-up', 'ketchup', 'ketchup-video', 'recall'],
+  ['council', 'sol-loop', 'interrogate', 'arena', 'swarm'],
+  ['create-verification-skill', 'maintain-verification-skill'],
+  ['create-formal-verification-skill', 'maintain-formal-verification-skill', 'statechart'],
   ['impeccable', 'emil-design-eng', 'design-taste-frontend', 'design-taste-frontend-v1', 'high-end-visual-design', 'minimalist-ui', 'industrial-brutalist-ui', 'apple-design', 'gpt-taste', 'stitch-design-taste', 'redesign-existing-projects'],
   ['review-agent', 'code-review', 'coderabbit-review', 'caveman-review', 'ponytail-review'],
   ['diagnosing-bugs', 'investigate-first', 'surgical-patch'],
@@ -34,6 +39,63 @@ CONFLICT_GROUPS.forEach((group, idx) => {
 
 // Intent gates applied only to BM25 fuzzy matches (explicit mentions & rules bypass these).
 const AUTO_INTENT = {
+  'tdd': /\b(tdd|test[- ]driven|test[- ]first|red[- ]green|regression test)\b/i,
+  'full-send': /\bfull[- ]send\b/i,
+  'full-stop': /\bfull[- ]stop\b/i,
+  'arena': /\barena\b/i,
+  'automate-me': /\bautomate[- ]me\b/i,
+  'bro': /\bbro\b/i,
+  'correct': /\bcorrect\b/i,
+  'figure-it-out': /\bfigure[- ]it[- ]out\b/i,
+  'in-your-own-words': /\bin[- ]your[- ]own[- ]words\b/i,
+  'interrogate': /\binterrogate\b/i,
+  'ketchup-video': /\bketchup[- ]video\b/i,
+  'no-comments': /\bno[- ]comments\b/i,
+  'no-prose': /\bno[- ]prose\b/i,
+  'poteto-help': /\bpoteto[- ]help\b/i,
+  'poteto-mode': /\bpoteto[- ]mode\b/i,
+  'principle-attack-the-premise': /\bprinciple[- ]attack[- ]the[- ]premise\b/i,
+  'principle-boundary-discipline': /\bprinciple[- ]boundary[- ]discipline\b/i,
+  'principle-build-the-lever': /\bprinciple[- ]build[- ]the[- ]lever\b/i,
+  'principle-encode-lessons-in-structure': /\bprinciple[- ]encode[- ]lessons[- ]in[- ]structure\b/i,
+  'principle-exhaust-the-design-space': /\bprinciple[- ]exhaust[- ]the[- ]design[- ]space\b/i,
+  'principle-experience-first': /\bprinciple[- ]experience[- ]first\b/i,
+  'principle-explain-the-number': /\bprinciple[- ]explain[- ]the[- ]number\b/i,
+  'principle-fix-root-causes': /\bprinciple[- ]fix[- ]root[- ]causes\b/i,
+  'principle-foundational-thinking': /\bprinciple[- ]foundational[- ]thinking\b/i,
+  'principle-guard-the-context-window': /\bprinciple[- ]guard[- ]the[- ]context[- ]window\b/i,
+  'principle-laziness-protocol': /\bprinciple[- ]laziness[- ]protocol\b/i,
+  'principle-make-operations-idempotent': /\bprinciple[- ]make[- ]operations[- ]idempotent\b/i,
+  'principle-migrate-callers-then-delete-legacy-apis': /\bprinciple[- ]migrate[- ]callers[- ]then[- ]delete[- ]legacy[- ]apis\b/i,
+  'principle-minimize-reader-load': /\bprinciple[- ]minimize[- ]reader[- ]load\b/i,
+  'principle-model-the-domain': /\bprinciple[- ]model[- ]the[- ]domain\b/i,
+  'principle-never-block-on-the-human': /\bprinciple[- ]never[- ]block[- ]on[- ]the[- ]human\b/i,
+  'principle-outcome-oriented-execution': /\bprinciple[- ]outcome[- ]oriented[- ]execution\b/i,
+  'principle-prove-it-works': /\bprinciple[- ]prove[- ]it[- ]works\b/i,
+  'principle-redesign-from-first-principles': /\bprinciple[- ]redesign[- ]from[- ]first[- ]principles\b/i,
+  'principle-separate-before-serializing-shared-state': /\bprinciple[- ]separate[- ]before[- ]serializing[- ]shared[- ]state\b/i,
+  'principle-sequence-verifiable-units': /\bprinciple[- ]sequence[- ]verifiable[- ]units\b/i,
+  'principle-subtract-before-you-add': /\bprinciple[- ]subtract[- ]before[- ]you[- ]add\b/i,
+  'principle-test-behavior-not-implementation': /\bprinciple[- ]test[- ]behavior[- ]not[- ]implementation\b/i,
+  'principle-type-system-discipline': /\bprinciple[- ]type[- ]system[- ]discipline\b/i,
+  'recall': /\brecall\b/i,
+  'reflect': /\breflect\b/i,
+  'reframe': /\breframe\b/i,
+  'setup-pstack': /\bsetup[- ]pstack\b/i,
+  'show-me-your-work': /\bshow[- ]me[- ]your[- ]work\b/i,
+  'swarm': /\bswarm\b/i,
+  'reproduce-and-fix-issues': /\breproduce[- ]and[- ]fix[- ]issues\b/i,
+  'setup-benny': /\bsetup[- ]benny\b/i,
+  'triage-issue-reports': /\btriage[- ]issue[- ]reports\b/i,
+  'catch-up': /\bcatch (me )?up\b/i,
+  'ketchup': /\bketchup\b/i,
+  'babysit-pr': /\b(watch|monitor|babysit)\b.*\b(pr|pull request)\b/i,
+  'takeover': /\b(take over|takeover)\b/i,
+  'modernize': /\bmoderniz\w*\b.*\b(pr|pull request|branch)\b/i,
+  'how': /\b(how does|how do|walkthrough|ownership|layering)\b/i,
+  'technical-writing': /\b(technical writing|diataxis|developer documentation)\b/i,
+  'typescript-best-practices': /\btypescript best practices\b/i,
+  'benchmark-checklist': /\b(benchmark|speedup|performance measurement)\b/i,
   'full-output-enforcement': /\b(complete|full|entire|unabridged) (code|implementation|files?)\b|\b(no|without) (placeholders?|truncation)\b/i,
   'analyze-data-quality': /\b(data(set)?s?|csv|parquet|queries|dashboards?|analytics|metrics)\b/i,
   'validate-data': /\b(data(set)?s?|analysis|analytics|calculations?|methodology|metrics|statistics)\b/i,
@@ -142,6 +204,13 @@ function isSkipped(name, host) {
 
 // Weighted multi-signal rules: [regex, skills, weight]. Higher weights reflect higher specificity.
 const WEIGHTED_RULES = [
+  [/\bfull send\b/i, ['full-send'], 20],
+  [/\bfull stop\b/i, ['full-stop'], 21],
+  [/\b(watch|monitor|babysit)\b.*\b(pr|pull request)\b/i, ['babysit-pr'], 18],
+  [/\b(take over|takeover)\b.*\b(pr|pull request|branch|thread)\b/i, ['takeover'], 18],
+  [/\bcatch (me )?up\b/i, ['catch-up'], 18],
+  [/\bketchup\b/i, ['ketchup'], 18],
+  [/\bteach me (this|about|how)|\bexplain this (change|subsystem)\b/i, ['teach'], 17],
   // Stripe (specific intents outweigh bare mention)
   [/\bstripe\b.*\b(docs?|documentation|reference|api ref)\b/i, ['stripe-docs'], 16],
   [/\bstripe\b.*\b(checkout|payment|billing|connect|webhook|subscription|sdk|api|integrat\w*|upgrade|cli|project|app)\b|\b(checkout|payment|billing|connect|subscription|integrat\w*)\b.*\bstripe\b/i, ['stripe-best-practices'], 15],
@@ -757,6 +826,12 @@ function test() {
   has('fix this jupyter notebook cell', 'jupyter-notebooks');
   has('compress my CLAUDE.md to save tokens', 'caveman-compress');
   assert.deepStrictEqual(r('the api returns 500 sometimes, find out why'), ['diagnosing-bugs']);
+  has('full send this change', 'full-send');
+  has('full stop when the PR is ready', 'full-stop');
+  has('monitor this pull request', 'babysit-pr');
+  has('take over this branch', 'takeover');
+  has('catch me up', 'catch-up');
+  has('teach me this subsystem', 'teach');
   has('council this change', 'council');
   has('open a PR for this branch', 'file-pr');
   has('return complete code without placeholders', 'full-output-enforcement');
