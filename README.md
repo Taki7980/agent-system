@@ -2,7 +2,7 @@
 
 A complete, portable AI agent operating system built around **one canonical skill and rule library (`~/.agents`)**, wired automatically into **Claude Code, OpenAI Codex, OpenCode, T3 Code, Antigravity/Gemini, and RTK**, and paired with **[AI Workflow V3](https://github.com/Taki7980/Ai-workflow-V3)** + **Code Review Graph (`code-review-graph` / CRG)** for bounded context retrieval and AST blast-radius analysis.
 
-Includes **533 skills** (202 active + 331 archived Hermes skills, including [`code-review-graph`](./skills-archive/hermes/code-review-graph/SKILL.md)), a zero-LLM **v3 BM25 + regex skill router**, **15 specialist role profiles**, **cross-tool token-optimization & precision playbooks**, and a **one-paste agent setup prompt** that installs and verifies everything automatically.
+Includes **595 skills** (264 active + 331 archived Hermes skills, including [`code-review-graph`](./skills-archive/hermes/code-review-graph/SKILL.md)), a zero-LLM **v5 BM25 + regex skill router**, **15 specialist role profiles**, **cross-tool token-optimization & precision playbooks**, and a **one-paste agent setup prompt** that installs and verifies everything automatically.
 
 ---
 
@@ -47,7 +47,7 @@ Follow these steps carefully without cutting corners or skipping verification:
    - **Optional `ast-grep`** (for the `ast-grep` archived skill): `winget install ast-grep.ast-grep` / `brew install ast-grep` / `npm install -g @ast-grep/cli`.
 
 5. **Run the automated installer:**
-   - Run `node ~/agent-system/install.mjs` (automatically backs up existing configs into `~/.agents/backups/`, installs all 533 skills, hardlinks `~/.agents/AGENTS.md` to Codex, OpenCode, and Antigravity, links active skills to `~/.claude/skills` while keeping `unhiddenLibSkills=0` in Claude and `202/202` disabled in Codex so static skill token overhead stays 0, installs canonical `~/.agents/scripts/skill-router.js` v3 + `~/.claude/hooks/skill-router.js` shim, Antigravity `dev-efficiency` plugin + `rtk-antigravity-hook.js`, OpenCode `rtk.ts` + `skill-router.ts`, RTK `--ultra-compact` hooks, statusline, memory capture/guard/recall scripts, 15 specialist profiles, and merges configs for Claude Code, Codex, OpenCode, T3 Code, Gemini/Antigravity, and RTK).
+   - Run `node ~/agent-system/install.mjs` (automatically backs up existing configs into `~/.agents/backups/`, installs all 595 skills, hardlinks `~/.agents/AGENTS.md` to Codex, OpenCode, and Antigravity, links all active skills to `~/.claude/skills` while keeping `unhiddenLibSkills=0` in Claude, keeps all library skills accessible in Codex & T3 Code by removing any disabled `# BEGIN MANAGED SKILLS` block, links `~/.gemini/config/skills` + `skills.json` + T3 Code Antigravity profiles, installs canonical `~/.agents/scripts/skill-router.js` v5 + `~/.claude/hooks/skill-router.js` shim, Antigravity `dev-efficiency` plugin + `rtk-antigravity-hook.js`, OpenCode `rtk.ts` + `skill-router.ts`, RTK `--ultra-compact` hooks, statusline, memory capture/guard/recall scripts, 15 specialist profiles, and merges configs for Claude Code, Codex, OpenCode, T3 Code, Gemini/Antigravity, and RTK).
    - If `rtk` could not be installed in step 4, inform me and run with `--force-rtk` only if I ask, or let `install.mjs` safely omit RTK hooks until `rtk` is installed.
    - On Windows, if T3 Code is installed, ask me whether I also want the background tray supervisor (`node ~/agent-system/install.mjs --with-tray`).
 
@@ -84,7 +84,7 @@ node ~/agent-system/verify.mjs
 | --- | --- |
 | `--dry-run` | Preview every action without modifying files |
 | `--tools=claude,codex,opencode,t3,gemini,rtk` | Install only a subset of tools (default: all) |
-| `--skip-archive` | Install the 202 active skills only; skip the 331 archived Hermes skills |
+| `--skip-archive` | Install the 264 active skills only; skip the 331 archived Hermes skills |
 | `--skip-skills` | Install rules, router, hooks, profiles, and configs only |
 | `--force-configs` | Overwrite existing tool configs instead of merging (backups always saved first) |
 | `--force-rtk` | Write RTK hooks even if `rtk` is not yet on `PATH` |
@@ -101,7 +101,7 @@ Full guide: [`docs/TOKEN-OPTIMIZATION.md`](./docs/TOKEN-OPTIMIZATION.md)
 
 | Layer | Mechanism | Why It Saves Tokens |
 | --- | --- | --- |
-| **Skill Router v3 + Zero Static Listing** | `~/.agents/scripts/skill-router.js` + `skillOverrides` (`user-invocable-only`) + `skillListingMaxDescChars: 120` + Codex `# BEGIN MANAGED SKILLS` + OpenCode `skill-router.ts` + Antigravity `dev-efficiency` | Keeps all 202 active skills (~16.4k raw frontmatter tokens) and 331 archived skills (`INDEX.md`) out of baseline prompts across Claude/Codex/OpenCode/Antigravity; injects 0–2 conflict-deduped skills per turn (`0` on trivial/question prompts). |
+| **Skill Router v5 + On-Demand Loading** | `~/.agents/scripts/skill-router.js` + Claude `skillOverrides` (`user-invocable-only`) + `skillListingMaxDescChars: 120` + OpenCode `skill-router.ts` + Antigravity `dev-efficiency` + `skills.json` | Keeps all 264 active skills out of Claude's static prompt and 331 archived skills (`INDEX.md`) out of baseline prompts across all hosts; indexes multi-provider roots + workspace overrides with fast stat/TTL caching and precomputed BM25, injecting 0–2 conflict-deduped skills per turn (`0` on trivial/question prompts; explicit mentions bypass `MAX=2`). |
 | **RTK Ultra-Compact Compression** | `rtk hook --ultra-compact claude`, `rtk hook codex`, `rtk-antigravity-hook.js`, Windows-safe `hooks/opencode/rtk.ts`, `bashOutputMaxChars: 10000` | Compresses noisy `git`, `gh`, `npm`, `pnpm`, `go`, `cargo`, `docker`, `pytest` output before it enters context while bypassing piped/POSIX PowerShell hazards. |
 | **Prompt-Cache & Turn Discipline** | `rules/AGENTS.md` + `autoCompactWindow: 100000` + `/handoff` at `~100k` + T3 `idleCompaction: "onReturn"` | Batches independent reads/checks into one turn, keeps model/effort/tools fixed per task, batches config edits to task end, and starts fresh threads for unrelated work. |
 | **System-Prompt Stripping** | `includeGitInstructions: false`, `disableClaudeAiConnectors: true`, `deniedMcpServers`, `permissions.deny`, lean LSP-only default plugins | Cuts ~1.5k/request built-in git instructions (replaced by compact rules), disables unused connectors/artifacts/plugin chatter, and blocks reading `node_modules`, `dist`, `*.min.*`, `*.map`, and lockfiles. |
@@ -146,10 +146,10 @@ claude mcp add ai-workflow -- ai-workflow --root /path/to/your-project mcp
 
 ---
 
-## Skill Library (533 Skills)
+## Skill Library (595 Skills)
 
-- **202 Active Skills (`skills/`):** Linked into `~/.agents/skills/` (Codex & OpenCode read directly; `link-agents.ps1` / `link-agents.sh` junction/symlink into `~/.claude/skills/`, keep Claude `skillOverrides` synced as `user-invocable-only`, and maintain Codex `# BEGIN MANAGED SKILLS` entries). Includes 20 core engineering domain skills (`api-design`, `appsec-auth`, `database-engineering`, `devops-cicd`, `go-engineering`, `python-engineering`, `rust-engineering`, `typescript-react-node`, `mobile-engineering`, `system-design`, `testing-engineering`, `performance-engineering`, `observability-incidents`, `resilience-patterns`, `monorepo-build-tooling`, `networking-protocols`, `accessibility-a11y`, `ai-llm-engineering`, `git-release-workflow`, `technical-docs`), frontend engineering (`impeccable`, `emil-design-eng`, `gpt-taste`, `animate`), debugging/refactoring (`diagnosing-bugs`, `safe-refactor`, `tdd`, `architect`, `blast-radius`), multi-model review (`council`, `sol-loop`, `review-agent`), security (`owasp-top-10-testing`, `*-strix`), GitHub/PR workflows (`file-pr`, `gh-fix-ci`, `gh-address-comments`), data/analytics (`duckdb`, `validate-data`, `visualize-data`), Stripe, NotebookLM, and more.
-- **331 Archived Hermes Skills (`skills-archive/hermes/`):** Indexed in [`skills-archive/hermes/INDEX.md`](./skills-archive/hermes/INDEX.md) (zero baseline token cost; agents grep `INDEX.md` and read only the needed `SKILL.md`).
+- **264 Active Skills (`skills/`):** Linked into `~/.agents/skills/` (Codex & OpenCode read directly; `link-agents.ps1` / `link-agents.sh` junction/symlink all library skills into `~/.claude/skills/` skipping only enabled native plugin/synced duplicates, keep Claude `skillOverrides` synced as `user-invocable-only`, keep all library skills accessible in Codex & T3 Code without a disabled `# BEGIN MANAGED SKILLS` block, and link `~/.gemini/config/skills` + `skills.json` + T3 Code Antigravity profiles). Includes 20 core engineering domain skills (`api-design`, `appsec-auth`, `database-engineering`, `devops-cicd`, `go-engineering`, `python-engineering`, `rust-engineering`, `typescript-react-node`, `mobile-engineering`, `system-design`, `testing-engineering`, `performance-engineering`, `observability-incidents`, `resilience-patterns`, `monorepo-build-tooling`, `networking-protocols`, `accessibility-a11y`, `ai-llm-engineering`, `git-release-workflow`, `technical-docs`), frontend engineering (`impeccable`, `emil-design-eng`, `gpt-taste`, `animate`), debugging/refactoring (`diagnosing-bugs`, `safe-refactor`, `tdd`, `architect`, `blast-radius`), multi-model review (`council`, `sol-loop`, `review-agent`), security (`owasp-top-10-testing`, `*-strix`), GitHub/PR workflows (`file-pr`, `gh-fix-ci`, `gh-address-comments`), data/analytics (`duckdb`, `validate-data`, `visualize-data`), Stripe, NotebookLM, and more.
+- **398 Archived Hermes Skills (`skills-archive/hermes/`):** Indexed in [`skills-archive/hermes/INDEX.md`](./skills-archive/hermes/INDEX.md) (zero baseline token cost; agents grep `INDEX.md` and read only the needed `SKILL.md`).
 
 ---
 
@@ -160,7 +160,7 @@ agent-system/
 ├── install.mjs                 # Cross-platform installer (backs up, merges configs, links skills/rules/plugins)
 ├── verify.mjs                  # End-to-end verification (SHA-256 sync, router --test/--audit, token-audit --env, memory selftests)
 ├── rules/                      # Canonical AGENTS.md, CLAUDE.md, and customizable preferences.md
-├── router/                     # v3 skill-router.js (installed to ~/.agents/scripts/skill-router.js)
+├── router/                     # v5 skill-router.js (installed to ~/.agents/scripts/skill-router.js)
 ├── hooks/
 │   ├── claude/                 # skill-router.js shim, statusline.js, caveman-statusline.ps1, adhd-activate.js, adhd-rules.md
 │   └── opencode/               # rtk.ts and skill-router.ts plugins
@@ -169,7 +169,7 @@ agent-system/
 ├── profiles/                   # 15 specialist agent role contracts (root-router, orchestrator, judge, testing, etc.)
 ├── configs/                    # Portable sanitized configs for Claude Code, Codex, OpenCode, T3 Code, Gemini/Antigravity (dev-efficiency), RTK
 ├── docs/                       # Playbooks for token optimization, accuracy/precision, skill router, T3 Code, companion CLIs
-├── skills/                     # 202 active canonical skills
+├── skills/                     # 264 active canonical skills
 └── skills-archive/hermes/      # 331 archived Hermes skills + INDEX.md
 ```
 

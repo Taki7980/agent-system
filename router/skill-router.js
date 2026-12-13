@@ -1,7 +1,7 @@
-// Canonical skill router v3 for Claude Code, Codex, Antigravity, OpenCode, and CLI queries.
-// Indexes ~/.agents/skills/*/SKILL.md frontmatter + body size (disk cache index-v3.json) and combines
-// prompt sanitization, pure-question filtering, weighted symptom rules, hardened BM25,
-// workspace tie-breaking, conflict-group dedup, and size-aware slot-2 gating (MAX=2).
+// Canonical skill router v5 for Claude Code, Codex, Antigravity, OpenCode, and CLI queries.
+// Indexes ~/.agents/skills + extra provider roots + workspace overrides (disk cache index-v5.json)
+// and combines prompt sanitization, pure-question filtering, weighted symptom rules, precomputed BM25,
+// workspace tie-breaking, conflict-group dedup, explicit-mention guards, and size-aware slot-2 gating (MAX=2).
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
@@ -9,13 +9,27 @@ const path = require('path');
 
 const SKILLS = path.join(os.homedir(), '.agents', 'skills');
 const TMP_ROOT = path.join(os.tmpdir(), 'agent-skill-router');
-const CACHE_FILE = path.join(TMP_ROOT, 'index-v3.json');
+const CACHE_FILE = path.join(TMP_ROOT, 'index-v5.json');
+const WS_CACHE_DIR = path.join(TMP_ROOT, 'ws-cache');
 const SESSION_DIR = path.join(TMP_ROOT, 'sessions');
 const PRUNE_MARKER = path.join(TMP_ROOT, '.last-prune');
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 5;
+const CACHE_SCHEMA = 2;
+const CACHE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 const MAX = 2;
+
+const EXTRA_GLOBAL_ROOTS = [
+  path.join(os.homedir(), '.claude', 'skills', 'synced'),
+  path.join(os.homedir(), '.claude', 'plugins', 'cache'),
+  path.join(os.homedir(), '.codex', 'skills'),
+  path.join(os.homedir(), '.codex', 'plugins', 'cache'),
+  path.join(os.homedir(), '.gemini', 'config', 'plugins'),
+  path.join(os.homedir(), '.gemini', 'antigravity-cli', 'builtin', 'skills'),
+];
+
+const IGNORE_DIRS = new Set(['node_modules', '.git', '.staging', '.trash']);
 
 const CONFLICT_GROUPS = [
   ['full-send', 'full-stop'],
@@ -163,7 +177,9 @@ const AUTO_INTENT = {
   'application-security-testing': /\b(strix|appsec pentest|application security testing)\b/i,
   'fix-security-vulnerabilities-with-strix': /\bstrix\b/i,
   'stripe-apps': /\bstripe app\b/i,
+  'stripe-best-practices': /\bstripe\b/i,
   'stripe-directory': /\bstripe directory\b/i,
+  'stripe-docs': /\bstripe\b/i,
   'stripe-projects': /\bstripe projects?\b/i,
   'upgrade-stripe': /\bupgrade stripe\b/i,
   'connect-recommend': /\bstripe connect\b/i,
@@ -186,19 +202,26 @@ const AUTO_INTENT = {
 };
 
 const GENERIC_NAME_WORDS = new Set((
-  'shape loop request publish commit edit browser teach wait why implement research prototype ' +
+  'shape loop request publish commit edit browser teach wait why how implement research prototype ' +
   'wizard connect upgrade leaving comment metric report data design test review plan build api ' +
-  'code error log json url app web site page service order list table form modal button query ' +
+  'code error log json url app web site sites page service order list table form modal button query ' +
   'cache state event stream queue check verify setup config manage create find pick ask run move ' +
-  'pack trim cut fix add show make fast lean safe file write read mobile docs git sql auth'
+  'pack trim cut fix add show make fast lean safe file write read mobile docs git sql auth ' +
+  'index theme plugin coverage extract generate migrate migration correct remember recall reflect ' +
+  'reframe promote morning pets documents presentations spreadsheets automation conversations ' +
+  'visualize triage handoff retro modernize animate architect arena bro council grilling ' +
+  'interrogate ketchup sharpen swarm takeover brainstorming qa pr pw'
 ).split(' '));
 
-const SKIP_ALWAYS = /^(caveman|ponytail|i-have-adhd|find-skills|index|ask-matt|caveman-discover|caveman-manage|caveman-setup|caveman-evidence-review|caveman-learn)$|-help$|-gain$|-stats$/;
-const SKIP_NON_CODEX = /^(artifact-template-|figma-)|^(control-in-app-browser|imagegen|openai-docs|plugin-creator|plugin-management|skill-installer|template-creator|yeet|gmail|slack|documents|presentations|spreadsheets|pdf)$/;
+function normSkillName(name) {
+  return String(name || '').toLowerCase().replace(/[_\s]+/g, '-');
+}
 
-function isSkipped(name, host) {
-  if (SKIP_ALWAYS.test(name)) return true;
-  if (host !== 'codex' && SKIP_NON_CODEX.test(name)) return true;
+function isGenericSingleWord(name) {
+  return !name.includes('-') && !name.includes('_') && (name.length <= 2 || GENERIC_NAME_WORDS.has(name.toLowerCase()));
+}
+
+function isSkipped(/* name, host */) {
   return false;
 }
 
@@ -367,80 +390,334 @@ function head(file) {
   } finally { fs.closeSync(fd); }
 }
 
-function buildIndex(dir = SKILLS, useCache = true) {
-  let entries = [];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
-  const names = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
-  const skillFiles = [];
-  let maxMtime = 0;
-  for (const n of names) {
-    const file = path.join(dir, n, 'SKILL.md');
-    try {
-      const st = fs.statSync(file);
-      if (st.isFile()) {
-        skillFiles.push([n, file, st.size]);
-        if (st.mtimeMs > maxMtime) maxMtime = st.mtimeMs;
-      }
-    } catch { /* ignore */ }
+function buildTf(terms) {
+  const tf = {};
+  for (let i = 0; i < terms.length; i++) {
+    const t = terms[i];
+    tf[t] = (Object.hasOwn(tf, t) ? tf[t] : 0) + 1;
   }
-  const sig = `${CACHE_VERSION}:${skillFiles.length}:${Math.round(maxMtime)}:${crypto.createHash('sha1').update(skillFiles.map((x) => x[0]).join('\n')).digest('hex').slice(0, 12)}`;
+  return tf;
+}
+
+function compileExplicitRe(name) {
+  const esc = escRegex(name.toLowerCase());
+  if (name.includes('-') || name.includes('_')) {
+    return new RegExp(`(?:^|[^a-z0-9_-])${esc}(?:[^a-z0-9_-]|$)`);
+  }
+  if (isGenericSingleWord(name)) {
+    return new RegExp(`(?:^|[\\s(,])(?:\\/|\\$|@)${esc}(?:$|[\\s).,!?:;])|\\b${esc}\\s+skill\\b|\\bskill\\s+${esc}\\b`);
+  }
+  return new RegExp(`(?:^|[\\s(,])(?:\\/|\\$|@)${esc}(?:$|[\\s).,!?:;])|\\b(?:use|apply|run|with|via|enable|invoke|assign|using)\\s+(?:the\\s+)?${esc}\\b|\\b${esc}\\s+skill\\b|\\bskill\\s+${esc}\\b`);
+}
+
+function computeBm25Meta(autoDocs) {
+  const N = autoDocs.length;
+  if (!N) return { N: 0, avg: 1, idf: {}, nameDf: {} };
+  let totalLen = 0;
+  const df = {};
+  const nameDf = {};
+  for (const d of autoDocs) {
+    totalLen += d.docLen;
+    for (const t of Object.keys(d.tf)) {
+      df[t] = (Object.hasOwn(df, t) ? df[t] : 0) + 1;
+    }
+    for (const t of d.nameSet) {
+      nameDf[t] = (Object.hasOwn(nameDf, t) ? nameDf[t] : 0) + 1;
+    }
+  }
+  const idf = {};
+  for (const [t, n] of Object.entries(df)) {
+    idf[t] = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+  }
+  return { N, avg: totalLen / N, idf, nameDf };
+}
+
+function hydrateDoc(d) {
+  const terms = d.terms || [];
+  return {
+    name: d.name,
+    filePath: d.filePath,
+    autoBm25: d.autoBm25 !== false,
+    nameSet: new Set(d.nameToks),
+    terms,
+    tf: d.tf || buildTf(terms),
+    docLen: d.docLen || terms.length,
+    fmChars: d.fmChars || 0,
+    bodyBytes: d.bodyBytes || 0,
+    explicitRe: compileExplicitRe(d.name),
+  };
+}
+
+function computeFastSig(roots) {
+  const parts = [`${CACHE_VERSION}:${CACHE_SCHEMA}`];
+  for (const r of roots) {
+    try {
+      const st = fs.statSync(r);
+      parts.push(`${Math.round(st.mtimeMs)}`);
+    } catch {
+      parts.push('0');
+    }
+  }
+  return parts.join('|');
+}
+
+function collectSkillFilesFromRoot(rootDir, seenRealDirs, byName, opts = {}) {
+  if (!rootDir || !fs.existsSync(rootDir)) return 0;
+  let maxMtime = 0;
+  const maxDepth = opts.maxDepth ?? 8;
+  const preferFrontmatterName = Boolean(opts.preferFrontmatterName);
+
+  function walk(dir, depth) {
+    if (depth > maxDepth) return;
+    let realDir;
+    try { realDir = fs.realpathSync(dir); } catch { return; }
+    if (seenRealDirs.has(realDir)) return;
+    seenRealDirs.add(realDir);
+
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const e of entries) {
+      if (IGNORE_DIRS.has(e.name) || e.name.startsWith('.replaced-')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isFile() && e.name.toLowerCase() === 'skill.md') {
+        try {
+          const st = fs.statSync(full);
+          if (!st.isFile()) continue;
+          const dirName = path.basename(dir);
+          let skillName = dirName;
+          let parsed = null;
+          if (preferFrontmatterName) {
+            parsed = frontmatter(head(full));
+            if (parsed.fm.name) skillName = parsed.fm.name;
+          }
+          const normKey = normSkillName(skillName);
+          if (skillName && !byName.has(normKey)) {
+            byName.set(normKey, [skillName, full, st.size, parsed]);
+            if (st.mtimeMs > maxMtime) maxMtime = st.mtimeMs;
+          }
+        } catch { /* ignore */ }
+      } else if (e.isDirectory() || e.isSymbolicLink()) {
+        try {
+          if (fs.statSync(full).isDirectory()) walk(full, depth + 1);
+        } catch { /* ignore */ }
+      }
+    }
+  }
+
+  walk(rootDir, 0);
+  return maxMtime;
+}
+
+function buildGlobalSkillDocs(dir = SKILLS, useCache = true) {
+  const roots = dir === SKILLS ? [SKILLS, ...EXTRA_GLOBAL_ROOTS] : [dir];
+  const fastSig = useCache && dir === SKILLS ? computeFastSig(roots) : '';
+  let cached = null;
   if (useCache && dir === SKILLS) {
     try {
-      const cached = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
-      if (cached && cached.sig === sig && Array.isArray(cached.docs)) {
-        return cached.docs.map((d) => ({
-          name: d.name,
-          nameSet: new Set(d.nameToks),
-          terms: d.terms,
-          fmChars: d.fmChars || 0,
-          bodyBytes: d.bodyBytes || 0,
-        }));
+      cached = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+      if (
+        cached &&
+        cached.version === CACHE_VERSION &&
+        cached.schema === CACHE_SCHEMA &&
+        cached.fastSig === fastSig &&
+        typeof cached.builtAt === 'number' &&
+        (Date.now() - cached.builtAt) < CACHE_TTL_MS &&
+        Array.isArray(cached.docs)
+      ) {
+        const hydrated = cached.docs.map(hydrateDoc);
+        if (cached.bm25Meta) hydrated._bm25Meta = cached.bm25Meta;
+        return hydrated;
       }
     } catch { /* cache miss */ }
   }
 
+  const seenRealDirs = new Set();
+  const byName = new Map();
+  let maxMtime = 0;
+  for (let i = 0; i < roots.length; i++) {
+    const m = collectSkillFilesFromRoot(roots[i], seenRealDirs, byName, {
+      preferFrontmatterName: i > 0,
+      maxDepth: i === 0 ? 4 : 7,
+    });
+    if (m > maxMtime) maxMtime = m;
+  }
+  const skillFiles = [...byName.values()].sort((a, b) => a[0].localeCompare(b[0]));
+  const sig = `${CACHE_VERSION}:${CACHE_SCHEMA}:${skillFiles.length}:${Math.round(maxMtime)}:${crypto.createHash('sha1').update(skillFiles.map((x) => `${x[0]}:${x[1]}`).join('\n')).digest('hex').slice(0, 12)}`;
+  if (useCache && dir === SKILLS && cached && cached.schema === CACHE_SCHEMA && cached.sig === sig && Array.isArray(cached.docs)) {
+    try {
+      cached.fastSig = fastSig;
+      cached.builtAt = Date.now();
+      fs.writeFileSync(CACHE_FILE, JSON.stringify(cached));
+    } catch { /* non-fatal */ }
+    const hydrated = cached.docs.map(hydrateDoc);
+    if (cached.bm25Meta) hydrated._bm25Meta = cached.bm25Meta;
+    return hydrated;
+  }
+
   const docs = [];
   const rawDocs = [];
-  for (const [n, file, bodyBytes] of skillFiles) {
-    let parsed;
-    try { parsed = frontmatter(head(file)); } catch (e) { process.stderr.write(`skill-router: ${n}: ${e.message}\n`); continue; }
-    const nameToks = tokens(n.replace(/-/g, ' '));
+  for (const [n, file, bodyBytes, preParsed] of skillFiles) {
+    let parsed = preParsed;
+    if (!parsed) {
+      try { parsed = frontmatter(head(file)); } catch (e) { process.stderr.write(`skill-router: ${n}: ${e.message}\n`); continue; }
+    }
+    const filePath = file.replace(/\\/g, '/');
+    const nameToks = tokens(n.replace(/[-_]/g, ' '));
     const terms = [...nameToks, ...nameToks, ...nameToks, ...tokens(parsed.fm.description || '')];
-    docs.push({ name: n, nameSet: new Set(nameToks), terms, fmChars: parsed.fmChars, bodyBytes, fm: parsed.fm });
-    rawDocs.push({ name: n, nameToks, terms, fmChars: parsed.fmChars, bodyBytes });
+    const tf = buildTf(terms);
+    const docLen = terms.length;
+    const autoBm25 = filePath.includes('/.agents/skills/');
+    docs.push({ name: n, filePath, autoBm25, nameSet: new Set(nameToks), terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes, fm: parsed.fm, explicitRe: compileExplicitRe(n) });
+    rawDocs.push({ name: n, filePath, autoBm25, nameToks, terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes });
   }
+  const bm25Meta = computeBm25Meta(docs.filter((d) => d.autoBm25 !== false));
+  docs._bm25Meta = bm25Meta;
   if (useCache && dir === SKILLS && rawDocs.length) {
     try {
       fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
-      fs.writeFileSync(CACHE_FILE, JSON.stringify({ sig, docs: rawDocs }));
+      fs.writeFileSync(CACHE_FILE, JSON.stringify({
+        version: CACHE_VERSION,
+        schema: CACHE_SCHEMA,
+        fastSig,
+        builtAt: Date.now(),
+        sig,
+        bm25Meta,
+        docs: rawDocs,
+      }));
     } catch { /* non-fatal */ }
   }
   return docs;
 }
 
-function bm25(prompt, docs) {
+function loadWorkspaceSkillDocs(resolved, useCache = true) {
+  const wsRoots = [
+    path.join(resolved, '.agents', 'skills'),
+    path.join(resolved, '.agent', 'skills'),
+    path.join(resolved, '.gemini', 'skills'),
+    path.join(resolved, '.claude', 'skills'),
+    path.join(resolved, '.codex', 'skills'),
+  ];
+  const existingRoots = wsRoots.filter((r) => fs.existsSync(r));
+  if (!existingRoots.length) return [];
+
+  const wsFastSig = computeFastSig(existingRoots);
+  const wsCacheFile = path.join(WS_CACHE_DIR, `${crypto.createHash('sha1').update(resolved).digest('hex').slice(0, 12)}.json`);
+  if (useCache) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(wsCacheFile, 'utf8'));
+      if (
+        cached &&
+        cached.version === CACHE_VERSION &&
+        cached.schema === CACHE_SCHEMA &&
+        cached.cwd === resolved &&
+        cached.fastSig === wsFastSig &&
+        typeof cached.builtAt === 'number' &&
+        (Date.now() - cached.builtAt) < CACHE_TTL_MS &&
+        Array.isArray(cached.docs)
+      ) {
+        return cached.docs.map(hydrateDoc);
+      }
+    } catch { /* cache miss */ }
+  }
+
+  const seenRealDirs = new Set();
+  const wsByName = new Map();
+  for (const wr of existingRoots) {
+    collectSkillFilesFromRoot(wr, seenRealDirs, wsByName, { preferFrontmatterName: false, maxDepth: 4 });
+  }
+  if (!wsByName.size) return [];
+
+  const wsDocs = [];
+  const rawWsDocs = [];
+  for (const [n, file, bodyBytes] of wsByName.values()) {
+    try {
+      const parsed = frontmatter(head(file));
+      const filePath = file.replace(/\\/g, '/');
+      const nameToks = tokens(n.replace(/[-_]/g, ' '));
+      const terms = [...nameToks, ...nameToks, ...nameToks, ...tokens(parsed.fm.description || '')];
+      const tf = buildTf(terms);
+      const docLen = terms.length;
+      wsDocs.push({ name: n, filePath, autoBm25: true, nameSet: new Set(nameToks), terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes, fm: parsed.fm, explicitRe: compileExplicitRe(n) });
+      rawWsDocs.push({ name: n, filePath, autoBm25: true, nameToks, terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes });
+    } catch { /* ignore */ }
+  }
+  if (useCache) {
+    try {
+      fs.mkdirSync(WS_CACHE_DIR, { recursive: true });
+      fs.writeFileSync(wsCacheFile, JSON.stringify({
+        version: CACHE_VERSION,
+        schema: CACHE_SCHEMA,
+        cwd: resolved,
+        fastSig: wsFastSig,
+        builtAt: Date.now(),
+        docs: rawWsDocs,
+      }));
+    } catch { /* non-fatal */ }
+  }
+  return wsDocs;
+}
+
+function buildIndex(dir = SKILLS, useCache = true, cwd = '') {
+  const globalDocs = buildGlobalSkillDocs(dir, useCache);
+  if (!cwd || typeof cwd !== 'string') return globalDocs;
+  let resolved;
+  try { resolved = path.resolve(cwd); } catch { return globalDocs; }
+  if (resolved === path.resolve(os.homedir()) || !fs.existsSync(resolved)) return globalDocs;
+
+  const wsDocs = loadWorkspaceSkillDocs(resolved, useCache);
+  if (!wsDocs.length) return globalDocs;
+
+  const merged = new Map();
+  for (const d of wsDocs) {
+    merged.set(normSkillName(d.name), d);
+  }
+  for (const d of globalDocs) {
+    const key = normSkillName(d.name);
+    if (!merged.has(key)) merged.set(key, d);
+  }
+  return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const INDEX_META_CACHE = new WeakMap();
+
+function getIndexMeta(docs) {
+  let meta = INDEX_META_CACHE.get(docs);
+  if (!meta) {
+    const docMap = new Map();
+    const autoDocs = [];
+    for (const d of docs) {
+      docMap.set(d.name, d);
+      if (d.autoBm25 !== false) autoDocs.push(d);
+    }
+    const bm25Meta = docs._bm25Meta || computeBm25Meta(autoDocs);
+    meta = { docMap, autoDocs, bm25Meta };
+    INDEX_META_CACHE.set(docs, meta);
+  }
+  return meta;
+}
+
+function bm25(prompt, docs, precomputedMeta = null) {
   const q = [...new Set(tokens(prompt))];
   if (!q.length || !docs.length) return [];
-  const N = docs.length;
-  const avg = docs.reduce((s, d) => s + d.terms.length, 0) / N;
-  const df = new Map();
-  const nameDf = new Map();
-  for (const d of docs) {
-    for (const t of new Set(d.terms)) df.set(t, (df.get(t) || 0) + 1);
-    for (const t of d.nameSet) nameDf.set(t, (nameDf.get(t) || 0) + 1);
-  }
+  const meta = precomputedMeta || computeBm25Meta(docs);
+  const { avg, idf, nameDf } = meta;
   const k1 = 1.2, b = 0.75;
   const scored = [];
   for (const d of docs) {
     let score = 0, hits = 0, strongSingle = false;
+    const tfMap = d.tf || buildTf(d.terms);
+    const docLen = d.docLen || d.terms.length;
     for (const t of q) {
-      const tf = d.terms.filter((x) => x === t).length;
+      const tf = Object.hasOwn(tfMap, t) ? tfMap[t] : 0;
       if (!tf) continue;
-      const n = df.get(t);
-      const distinct = t.length > 2 && d.nameSet.has(t) && nameDf.get(t) <= 2;
-      score += (distinct ? 2 : 1) * Math.log(1 + (N - n + 0.5) / (n + 0.5)) * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * d.terms.length / avg));
+      const idfVal = Object.hasOwn(idf, t) ? idf[t] : 0;
+      const nDf = Object.hasOwn(nameDf, t) ? nameDf[t] : 0;
+      const distinct = t.length > 2 && d.nameSet.has(t) && nDf <= 2;
+      score += (distinct ? 2 : 1) * idfVal * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * docLen / avg));
       hits++;
-      if (t.length >= 4 && d.nameSet.has(t) && nameDf.get(t) <= 2 && !GENERIC_NAME_WORDS.has(t)) {
+      if (t.length >= 4 && d.nameSet.has(t) && nDf <= 2 && !GENERIC_NAME_WORDS.has(t)) {
         strongSingle = true;
       }
     }
@@ -513,8 +790,7 @@ function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
   if (!prompt || /^\s*\//.test(prompt)) {
     return { cleaned: '', pureQuestion: false, boosts: {}, picked: [], candidates: [] };
   }
-  const usable = docs.filter((d) => !isSkipped(d.name, host));
-  const docMap = new Map(usable.map((d) => [d.name, d]));
+  const { docMap, autoDocs, bm25Meta } = getIndexMeta(docs);
   const boosts = detectRepoBoosts(cwd);
 
   const candidates = new Map();
@@ -528,18 +804,14 @@ function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
     return c;
   };
 
-  // Explicit skill mentions run on raw prompt (before code-block/URL stripping? Check cleaned without URLs!).
   const cleaned = cleanPrompt(prompt);
   if (!cleaned) {
     return { cleaned, pureQuestion: false, boosts, picked: [], candidates: [] };
   }
 
   const lowerCleaned = cleaned.toLowerCase();
-  for (const d of usable) {
-    const esc = escRegex(d.name);
-    const re = d.name.includes('-')
-      ? new RegExp(`(?:^|[^a-z0-9-])${esc}(?:[^a-z0-9-]|$)`)
-      : new RegExp(`\\b${esc}\\s+skill\\b|\\bskill\\s+${esc}\\b`);
+  for (const d of docs) {
+    const re = d.explicitRe || (d.explicitRe = compileExplicitRe(d.name));
     if (re.test(lowerCleaned)) {
       const c = ensure(d.name);
       c.explicit = true;
@@ -565,7 +837,7 @@ function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
     }
   }
 
-  for (const hit of bm25(cleaned, usable)) {
+  for (const hit of bm25(cleaned, autoDocs, bm25Meta)) {
     if (AUTO_INTENT[hit.name] && !AUTO_INTENT[hit.name].test(cleaned)) continue;
     const c = ensure(hit.name);
     c.bm25Score = Math.max(c.bm25Score, hit.score);
@@ -587,13 +859,13 @@ function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
   const picked = [];
   const usedGroups = new Set();
   for (const c of ranked) {
-    if (picked.length >= MAX) { c.status = 'dropped(max)'; continue; }
+    if (!c.explicit && picked.length >= MAX) { c.status = 'dropped(max)'; continue; }
     const grp = GROUP_OF.get(c.name);
     if (!c.explicit && grp !== undefined && usedGroups.has(grp)) {
       c.status = 'dropped(conflict-group)';
       continue;
     }
-    if (picked.length === 1) {
+    if (!c.explicit && picked.length === 1) {
       const slot1 = candidates.get(picked[0]);
       const allowSecond = c.explicit || (c.totalScore >= 14 && (slot1.bodyBytes <= 12000 || c.totalScore >= 18));
       if (!allowSecond) {
@@ -653,13 +925,21 @@ function dedupeForSession(picked, host, sessionId) {
   return fresh;
 }
 
-function hint(picked, docs) {
+function skillPath(name, docs) {
   const dir = SKILLS.replace(/\\/g, '/');
+  if (docs) {
+    const d = docs.find((x) => x.name === name);
+    if (d && d.filePath) return d.filePath;
+  }
+  return `${dir}/${name}/SKILL.md`;
+}
+
+function hint(picked, docs) {
   const docMap = docs ? new Map(docs.map((d) => [d.name, d])) : null;
   const items = picked.map((n) => {
     const d = docMap && docMap.get(n);
     const sz = d && d.bodyBytes ? ` (${(d.bodyBytes / 1024).toFixed(1)}KB)` : '';
-    return `${dir}/${n}/SKILL.md${sz}`;
+    return `${(d && d.filePath) || skillPath(n, docs)}${sz}`;
   });
   return `Skill router: read ONLY if needed (skip trivial edits): ${items.join(', ')}`;
 }
@@ -669,10 +949,13 @@ function formatAntigravity(input, docs) {
   const prompt = typeof input.lastUserInput === 'string' ? input.lastUserInput : '';
   if (!prompt) return {};
   const cwd = input.cwd || (Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : '') || '';
-  let picked = route(prompt, docs, 'antigravity', cwd);
-  picked = dedupeForSession(picked, 'antigravity', input.conversationId);
+  const allDocs = cwd ? buildIndex(SKILLS, true, cwd) : docs;
+  const agent = input.agent || input.agent_type || input.subagent_type || input.role || '';
+  const sessionKey = agent ? `antigravity:${agent}` : 'antigravity';
+  let picked = route(prompt, allDocs, 'antigravity', cwd);
+  picked = dedupeForSession(picked, sessionKey, input.conversationId);
   if (!picked.length) return {};
-  return { injectSteps: [{ systemMessage: { systemMessage: hint(picked, docs) } }] };
+  return { injectSteps: [{ systemMessage: { systemMessage: hint(picked, allDocs) } }] };
 }
 
 function audit(dir = SKILLS) {
@@ -699,7 +982,8 @@ function audit(dir = SKILLS) {
       if (!names.has(s)) errors.push(`Rule references missing skill: ${s}`);
     }
   }
-  console.log(`skill-router audit: ${names.size} skills, ${errors.length} errors, ${warnings.length} warnings`);
+  const totalDocs = buildIndex(dir, false);
+  console.log(`skill-router audit: ${names.size} library skills (${totalDocs.length} total across all providers), ${errors.length} errors, ${warnings.length} warnings`);
   if (warnings.length) console.log(`Warnings (>500B frontmatter): ${warnings.length} (e.g. ${warnings.slice(0, 5).join('; ')})`);
   if (errors.length) {
     for (const err of errors) console.error('ERROR:', err);
@@ -864,10 +1148,17 @@ function test() {
   assert.ok(!r('check https://example.com/my-api-design-notes/v2').includes('api-design'));
   has('apply api-design here', 'api-design');
 
-  // Host filtering
-  assert.ok(!r('generate an image of a cat', 'claude').includes('imagegen'));
-  assert.ok(!r('generate an image of a cat', 'antigravity').includes('imagegen'));
-  assert.ok(!r('generate an image of a cat', 'opencode').includes('imagegen'));
+  // Cross-provider & cross-agent routing: every skill is assignable on any host/agent
+  for (const h of ['claude', 'codex', 'opencode', 'antigravity', 't3-delegate']) {
+    has('use imagegen skill for a hero image', 'imagegen', h);
+    has('use caveman skill', 'caveman', h);
+    has('apply poteto-mode here', 'poteto-mode', h);
+    has('use tdd here', 'tdd', h);
+  }
+  has('use report-to-pdf for this output', 'report-to-pdf', 'antigravity');
+  has('use brainstorming skill for this feature', 'brainstorming', 'codex');
+  has('use docx for this document', 'docx', 'claude');
+  has('apply egm-review to this plan', 'egm-review', 'opencode');
 
   // Workspace context tie-breaker: boosts matching repo skills when prompt already scores, never from 0
   const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'router-repo-test-'));
@@ -893,6 +1184,60 @@ function test() {
   assert.deepStrictEqual(formatAntigravity({ invocationNum: 1, lastUserInput: 'optimize slow postgres query with explain analyze' }, docs), {});
   assert.deepStrictEqual(formatAntigravity({ invocationNum: 0, lastUserInput: 'what is kubernetes' }, docs), {});
 
+  // Explicit-mention false-positive guards for generic single-word skill names
+  for (const p of [
+    'use the index to speed up the lookup',
+    'apply the fix to main.ts',
+    'run research on competitor pricing',
+    'use the docs for reference',
+    'apply the theme to the navbar',
+    'enable the plugin in config',
+    'use the report from yesterday',
+  ]) none(p);
+  assert.ok(!r('with coverage enabled in jest').includes('coverage'), 'generic "with coverage" should not force-load coverage skill');
+
+  // Explicit-mention positive forms for generic & distinctive single-word skills + MAX bypass
+  has('use /index', 'index');
+  has('use $research', 'research');
+  has('use @docs for this', 'docs');
+  has('use the qa skill for this', 'qa');
+  has('use caveman for this reply', 'caveman');
+  assert.deepStrictEqual(
+    r('use /caveman, apply api-design, and apply safe-refactor').sort(),
+    ['api-design', 'caveman', 'safe-refactor']
+  );
+
+  // Workspace skill override + near-identical name dedup (underscore vs hyphen)
+  const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'router-ws-test-'));
+  try {
+    const customDir = path.join(tmpWs, '.agents', 'skills', 'custom-ws-skill');
+    const dupDir = path.join(tmpWs, '.agents', 'skills', 'api_design');
+    fs.mkdirSync(customDir, { recursive: true });
+    fs.mkdirSync(dupDir, { recursive: true });
+    fs.writeFileSync(path.join(customDir, 'SKILL.md'), '---\nname: custom-ws-skill\ndescription: Custom workspace-only workflow for widget frobnication\n---\nBody\n');
+    fs.writeFileSync(path.join(dupDir, 'SKILL.md'), '---\nname: api_design\ndescription: Workspace override for API design\n---\nBody\n');
+    const wsDocs = buildIndex(SKILLS, false, tmpWs);
+    assert.ok(wsDocs.some((d) => d.name === 'custom-ws-skill'), 'workspace skill should be indexed');
+    const apiMatches = wsDocs.filter((d) => normSkillName(d.name) === 'api-design');
+    assert.strictEqual(apiMatches.length, 1, 'near-identical api_design / api-design should dedupe to 1');
+    assert.strictEqual(apiMatches[0].name, 'api_design', 'workspace skill should override global');
+    assert.ok(route('apply custom-ws-skill here', wsDocs, 'claude', tmpWs).includes('custom-ws-skill'));
+  } finally {
+    fs.rmSync(tmpWs, { recursive: true, force: true });
+  }
+
+  // Per-agent session deduplication isolation
+  const testSess = `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    assert.deepStrictEqual(dedupeForSession(['api-design'], 'claude:builder', testSess), ['api-design']);
+    assert.deepStrictEqual(dedupeForSession(['api-design'], 'claude:builder', testSess), []);
+    assert.deepStrictEqual(dedupeForSession(['api-design'], 'claude:reviewer', testSess), ['api-design']);
+  } finally {
+    for (const h of ['claude:builder', 'claude:reviewer']) {
+      try { fs.unlinkSync(seenFile(h, testSess)); } catch { /* ignore */ }
+    }
+  }
+
   // MAX cap when two strong non-conflicting rules match
   assert.strictEqual(r('stripe frontend with animation and refactor and debug').length, MAX);
 
@@ -900,7 +1245,7 @@ function test() {
 }
 
 function parseArgs(argv) {
-  const opts = { host: 'claude', json: false, antigravity: false, test: false, audit: false, explain: false, bench: false, session: '', cwd: '', query: '' };
+  const opts = { host: 'claude', agent: '', json: false, antigravity: false, test: false, audit: false, explain: false, bench: false, session: '', cwd: '', query: '' };
   const queryParts = [];
   let inQuery = false;
   for (let i = 0; i < argv.length; i++) {
@@ -914,6 +1259,7 @@ function parseArgs(argv) {
     else if (a === '--codex') { opts.host = 'codex'; inQuery = false; }
     else if (a === '--opencode') { opts.host = 'opencode'; inQuery = false; }
     else if (a === '--host' && i + 1 < argv.length) { opts.host = argv[++i]; inQuery = false; }
+    else if ((a === '--agent' || a === '--subagent') && i + 1 < argv.length) { opts.agent = argv[++i]; inQuery = false; }
     else if (a === '--session' && i + 1 < argv.length) { opts.session = argv[++i]; inQuery = false; }
     else if (a === '--cwd' && i + 1 < argv.length) { opts.cwd = argv[++i]; inQuery = false; }
     else if (a === '--explain') { opts.explain = true; inQuery = true; }
@@ -936,23 +1282,31 @@ function main() {
   if (opts.test) { test(); return; }
   if (opts.audit) { audit(); return; }
 
-  const docs = buildIndex();
-  if (opts.bench) { bench(docs); return; }
-
-  if (opts.antigravity) {
-    const input = readStdinJson();
-    process.stdout.write(JSON.stringify(formatAntigravity(input, docs)));
-    return;
-  }
-
   let prompt = opts.query;
   let sessionId = opts.session;
   let cwd = opts.cwd;
-  if (!prompt) {
-    const input = readStdinJson();
-    prompt = typeof input.prompt === 'string' ? input.prompt : (typeof input.lastUserInput === 'string' ? input.lastUserInput : '');
-    sessionId ||= input.session_id || input.conversationId || '';
-    cwd ||= input.cwd || (Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : '') || '';
+  let agent = opts.agent;
+  let stdinInput = null;
+  if (!prompt && !opts.bench) {
+    stdinInput = readStdinJson();
+    const ti = stdinInput && typeof stdinInput.tool_input === 'object' ? stdinInput.tool_input : null;
+    prompt = typeof stdinInput.prompt === 'string'
+      ? stdinInput.prompt
+      : (typeof stdinInput.lastUserInput === 'string'
+        ? stdinInput.lastUserInput
+        : (ti && (ti.prompt || ti.task || ti.brief || ti.description) || ''));
+    sessionId ||= stdinInput.session_id || stdinInput.conversationId || '';
+    cwd ||= stdinInput.cwd || (Array.isArray(stdinInput.workspacePaths) ? stdinInput.workspacePaths[0] : '') || '';
+    agent ||= stdinInput.agent || stdinInput.agent_type || stdinInput.subagent_type || stdinInput.role || '';
+  }
+
+  const docs = buildIndex(SKILLS, true, cwd);
+  if (opts.bench) { bench(docs); return; }
+
+  if (opts.antigravity) {
+    const input = stdinInput || readStdinJson();
+    process.stdout.write(JSON.stringify(formatAntigravity(input, docs)));
+    return;
   }
 
   if (opts.explain) {
@@ -972,13 +1326,13 @@ function main() {
     return;
   }
 
+  const sessionHost = agent ? `${opts.host}:${agent}` : opts.host;
   let picked = route(prompt, docs, opts.host, cwd);
-  picked = dedupeForSession(picked, opts.host, sessionId);
-  const dir = SKILLS.replace(/\\/g, '/');
+  picked = dedupeForSession(picked, sessionHost, sessionId);
 
   if (opts.json) {
-    const paths = picked.map((n) => `${dir}/${n}/SKILL.md`);
-    process.stdout.write(JSON.stringify({ skills: picked, paths, hint: picked.length ? hint(picked, docs) : '' }));
+    const paths = picked.map((n) => skillPath(n, docs));
+    process.stdout.write(JSON.stringify({ host: opts.host, agent: agent || undefined, skills: picked, paths, hint: picked.length ? hint(picked, docs) : '' }));
     return;
   }
 
@@ -987,7 +1341,7 @@ function main() {
     const byName = new Map(res.candidates.map((c) => [c.name, c]));
     for (const n of picked) {
       const c = byName.get(n);
-      console.log(`${n}\t${c ? c.totalScore.toFixed(1) : '0'}\t${dir}/${n}/SKILL.md`);
+      console.log(`${n}\t${c ? c.totalScore.toFixed(1) : '0'}\t${skillPath(n, docs)}`);
     }
     return;
   }

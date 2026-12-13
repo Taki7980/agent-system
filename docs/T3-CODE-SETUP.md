@@ -28,10 +28,11 @@ The `configs/t3-code/` directory captures the complete T3 Code user configuratio
 
 ## How T3 Code Uses the Shared Rules & Skill Router
 
-- T3 Code agents running Codex, OpenCode, or Claude Code read `~/.agents/AGENTS.md` (via `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, or `~/.claude/CLAUDE.md`).
-- When running inside Antigravity or another harness where `UserPromptSubmit` hooks do not automatically inject skills, `rules/AGENTS.md` instructs the agent to run:
+- T3 Code agents running Codex, OpenCode, Claude Code, or Antigravity read `~/.agents/AGENTS.md` (via `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`, `~/.claude/CLAUDE.md`, or `dev-efficiency/rules/AGENTS.md`).
+- `link-agents.ps1`, `link-agents.sh`, and `install.mjs` automatically link `~/.gemini/config/skills`, `skills.json`, and `plugins/dev-efficiency` into every isolated T3 Code Antigravity profile under `~/.t3/userdata/providers/antigravity/*/config`, and keep Codex skills enabled (removing any legacy `# BEGIN MANAGED SKILLS` disabled block).
+- When running in a harness or subagent where automatic hooks do not inject skills, `rules/AGENTS.md` instructs the agent to run the canonical v5 router (supports `--agent <role>` for per-agent session deduplication):
   ```bash
-  node ~/.claude/hooks/skill-router.js --query "<task>"
+  node ~/.agents/scripts/skill-router.js --query "<task>"
   ```
 - Multi-provider skills like `skills/council/SKILL.md` and `skills/sol-loop/SKILL.md` natively detect T3 Code and use `orchestrator_capabilities` + `delegate_task` with parallel cross-provider delegates.
 

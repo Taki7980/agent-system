@@ -2,24 +2,25 @@
 
 This setup cuts token waste across prompt overhead, tool output, research ingestion, turn round-trips, and response verbosity without deleting signal or weakening verification.
 
-## 1. Zero-Cost Skill Discovery (`router/skill-router.js` v3 + `skillOverrides` + Managed Codex List)
+## 1. On-Demand Skill Discovery (`router/skill-router.js` v5 + Claude `skillOverrides` + Multi-Provider Linking)
 
-Shipping 200+ skill descriptions in every system prompt costs ~16,400+ tokens on every turn across tools before you type a word.
+Shipping 260+ skill descriptions in every system prompt costs tens of thousands of tokens on every turn before you type a word.
 
 - **Claude Code (`configs/claude/settings.json` + `link-agents`):**
   - `skillListingMaxDescChars: 120` caps any remaining description length.
   - `disableBundledSkills: true` stops built-in skill catalogs from loading.
-  - `skillOverrides` marks all 202 library skills as `user-invocable-only` (`unhiddenLibSkills=0`), automatically kept in sync by `link-agents.ps1` / `link-agents.sh` and `install.mjs`.
+  - `skillOverrides` marks all 264 library skills as `user-invocable-only` (`unhiddenLibSkills=0`), automatically kept in sync by `link-agents.ps1` / `link-agents.sh` and `install.mjs`, while linking all library skills (skipping only enabled native plugin & synced duplicates).
 - **Codex (`configs/codex/config.toml` + `link-agents`):**
-  - `# BEGIN MANAGED SKILLS` ... `# END MANAGED SKILLS` disables all 202 library `SKILL.md` files (`enabled = false`) from static injection while keeping them routable via hook.
+  - `link-agents.ps1`, `link-agents.sh`, and `install.mjs` remove any legacy `# BEGIN MANAGED SKILLS` disabled block so all 264 library skills stay directly accessible in Codex & T3 Code, while the `UserPromptSubmit` hook routes the exact skill(s) per prompt.
 - **OpenCode (`hooks/opencode/skill-router.ts`):**
   - Rewrites `skill` tool description to point directly to `~/.agents/skills/<name>/SKILL.md` and injects matched skills per prompt via `chat.message`.
-- **Antigravity (`configs/gemini/plugins/dev-efficiency/`):**
+- **Antigravity (`configs/gemini/plugins/dev-efficiency/` + `link-agents`):**
   - `PreInvocation` runs `skill-router.js --antigravity` once on the initial prompt (`invocationNum === 0`).
+  - `link-agents` and `install.mjs` link `~/.gemini/config/skills -> ~/.agents/skills`, write `~/.gemini/config/skills.json`, and mirror both + `dev-efficiency` into every T3 Code Antigravity profile under `~/.t3/userdata/providers/antigravity/*/config`.
 - **Cold archive (`skills-archive/hermes/INDEX.md`):**
   - 331 specialized Hermes skills are stored outside the active skill folders and indexed in a one-line-per-skill `INDEX.md`. Agents search `INDEX.md` only when no active skill fits (0 baseline tokens).
-- **Dynamic per-prompt injection (`router/skill-router.js` v3):**
-  - Indexes frontmatter in a cached `index-v3.json`, strips code blocks/stack traces/negations, filters pure definitional questions, deduplicates conflict groups, applies workspace repo boosts, and injects at most `MAX = 2` matched skill pointers per prompt (**0 tokens** on trivial prompts).
+- **Dynamic per-prompt injection (`router/skill-router.js` v5):**
+  - Indexes `~/.agents/skills`, extra provider roots (explicit-only), and workspace overrides in a fast-stat/TTL-cached `index-v5.json` with precomputed BM25 stats; strips code blocks/stack traces/negations, filters pure definitional questions, guards generic single-word names against false positives, deduplicates conflict groups, applies workspace repo boosts, and injects at most `MAX = 2` automatic skill pointers per prompt (**0 tokens** on trivial prompts; explicit mentions bypass `MAX = 2`).
 
 ## 2. Shell Output Compression (`rtk-ai/rtk`)
 

@@ -116,7 +116,7 @@ function main() {
     }
   }
 
-  // 3. Skill router v3 self-test & library audit + token-audit --env
+  // 3. Skill router v5 self-test & library audit + token-audit --env
   const routerPath = path.join(HOME_DIR, '.agents', 'scripts', 'skill-router.js');
   const shimPath = path.join(HOME_DIR, '.claude', 'hooks', 'skill-router.js');
   check(fs.existsSync(routerPath), `Missing ${routerPath}`);
