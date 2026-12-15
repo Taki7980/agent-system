@@ -26,20 +26,14 @@ if command -v gh &>/dev/null && gh auth status &>/dev/null; then
   AUTH="gh"
 else
   AUTH="git"
-  if [ -z "$GITHUB_TOKEN" ]; then
-    if _hermes_env="${HERMES_HOME:-$HOME/.hermes}/.env"; [ -f "$_hermes_env" ] && grep -q "^GITHUB_TOKEN=" "$_hermes_env"; then
-      GITHUB_TOKEN=$(grep "^GITHUB_TOKEN=" "$_hermes_env" | head -1 | cut -d= -f2 | tr -d '\n\r')
-    elif grep -q "github.com" ~/.git-credentials 2>/dev/null; then
-      GITHUB_TOKEN=$(uv run python "${HERMES_HOME:-$HOME/.hermes}/skills/github/github-auth/scripts/git-credential-token.py")
-    fi
-  fi
+  # For API access, inject GITHUB_TOKEN through a secret manager. Never print it.
 fi
 
 # Get your GitHub username (needed for several operations)
 if [ "$AUTH" = "gh" ]; then
   GH_USER=$(gh api user --jq '.login')
 else
-  GH_USER=$(curl -s -H "Authorization: token $GITHUB_TOKEN" https://api.github.com/user | python -c "import sys,json; print(json.load(sys.stdin)['login'])")
+  GH_USER=$(curl -s -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") https://api.github.com/user | python -c "import sys,json; print(json.load(sys.stdin)['login'])")
 fi
 ```
 
@@ -106,7 +100,7 @@ gh repo create my-project --source . --public --push
 ```bash
 # Create the remote repo via API
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/user/repos \
   -d '{
     "name": "my-new-project",
@@ -133,7 +127,7 @@ To create under an organization:
 
 ```bash
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/orgs/my-org/repos \
   -d '{"name": "my-new-project", "private": false}'
 ```
@@ -150,7 +144,7 @@ gh repo create my-new-app --template owner/template-repo --public --clone
 
 ```bash
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/owner/template-repo/generate \
   -d '{"owner": "'"$GH_USER"'", "name": "my-new-app", "private": false}'
 ```
@@ -168,7 +162,7 @@ gh repo fork owner/repo-name --clone
 ```bash
 # Create the fork via API
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/owner/repo-name/forks
 
 # Wait a moment for GitHub to create it, then clone
@@ -211,7 +205,7 @@ gh search repos "machine learning" --language python --sort stars
 ```bash
 # View repo details
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO \
   | python -c "
 import sys, json
@@ -224,7 +218,7 @@ print(f\"Language: {r['language']}\")"
 
 # List your repos
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   "https://api.github.com/user/repos?per_page=20&sort=updated" \
   | python -c "
 import sys, json
@@ -257,7 +251,7 @@ gh repo edit --enable-auto-merge
 
 ```bash
 curl -s -X PATCH \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO \
   -d '{
     "description": "Updated description",
@@ -268,7 +262,7 @@ curl -s -X PATCH \
 
 # Update topics
 curl -s -X PUT \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   -H "Accept: application/vnd.github.mercy-preview+json" \
   https://api.github.com/repos/$OWNER/$REPO/topics \
   -d '{"names": ["machine-learning", "python", "automation"]}'
@@ -279,12 +273,12 @@ curl -s -X PUT \
 ```bash
 # View current protection
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/branches/main/protection
 
 # Set up branch protection
 curl -s -X PUT \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/branches/main/protection \
   -d '{
     "required_status_checks": {
@@ -317,7 +311,7 @@ Secrets require encryption with the repo's public key — more involved via API:
 ```bash
 # Get the repo's public key for encrypting secrets
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/actions/secrets/public-key
 
 # Encrypt and set (requires Python with PyNaCl)
@@ -341,13 +335,13 @@ print(json.dumps({
 
 # Then PUT the encrypted secret
 curl -s -X PUT \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/actions/secrets/API_KEY \
   -d '<output from python script above>'
 
 # List secrets (names only, values hidden)
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/actions/secrets \
   | python -c "
 import sys, json
@@ -374,7 +368,7 @@ gh release download v1.0.0 --dir ./downloads
 ```bash
 # Create a release
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/releases \
   -d '{
     "tag_name": "v1.0.0",
@@ -387,7 +381,7 @@ curl -s -X POST \
 
 # List releases
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/releases \
   | python -c "
 import sys, json
@@ -398,7 +392,7 @@ for r in json.load(sys.stdin):
 # Upload a release asset (binary file)
 RELEASE_ID=<id_from_create_response>
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   -H "Content-Type: application/octet-stream" \
   "https://uploads.github.com/repos/$OWNER/$REPO/releases/$RELEASE_ID/assets?name=binary-amd64" \
   --data-binary @./dist/binary-amd64
@@ -424,7 +418,7 @@ gh workflow run deploy.yml -f environment=staging
 ```bash
 # List workflows
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/actions/workflows \
   | python -c "
 import sys, json
@@ -433,7 +427,7 @@ for w in json.load(sys.stdin)['workflows']:
 
 # List recent runs
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   "https://api.github.com/repos/$OWNER/$REPO/actions/runs?per_page=10" \
   | python -c "
 import sys, json
@@ -443,25 +437,25 @@ for r in json.load(sys.stdin)['workflow_runs']:
 # Download failed run logs
 RUN_ID=<run_id>
 curl -s -L \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/actions/runs/$RUN_ID/logs \
   -o /tmp/ci-logs.zip
 cd /tmp && unzip -o ci-logs.zip -d ci-logs
 
 # Re-run a failed workflow
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/actions/runs/$RUN_ID/rerun
 
 # Re-run only failed jobs
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs
 
 # Trigger a workflow manually (workflow_dispatch)
 WORKFLOW_ID=<workflow_id_or_filename>
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/actions/workflows/$WORKFLOW_ID/dispatches \
   -d '{"ref": "main", "inputs": {"environment": "staging"}}'
 ```
@@ -480,7 +474,7 @@ gh gist list
 ```bash
 # Create a gist
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/gists \
   -d '{
     "description": "Useful script",
@@ -492,7 +486,7 @@ curl -s -X POST \
 
 # List your gists
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/gists \
   | python -c "
 import sys, json

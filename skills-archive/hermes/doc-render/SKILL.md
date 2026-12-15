@@ -1,3 +1,8 @@
+---
+name: doc-render
+description: Render documents across PDF, DOCX, PPTX, HTML, LaTeX, and Typst using local tools and ordered fallbacks with strict security validation.
+---
+
 # doc-render Skill
 
 ## Purpose

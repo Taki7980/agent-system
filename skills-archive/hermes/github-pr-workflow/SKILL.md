@@ -29,13 +29,7 @@ if command -v gh &>/dev/null && gh auth status &>/dev/null; then
 else
   AUTH="git"
   # Ensure we have a token for API calls
-  if [ -z "$GITHUB_TOKEN" ]; then
-    if _hermes_env="${HERMES_HOME:-$HOME/.hermes}/.env"; [ -f "$_hermes_env" ] && grep -q "^GITHUB_TOKEN=" "$_hermes_env"; then
-      GITHUB_TOKEN=$(grep "^GITHUB_TOKEN=" "$_hermes_env" | head -1 | cut -d= -f2 | tr -d '\n\r')
-    elif grep -q "github.com" ~/.git-credentials 2>/dev/null; then
-      GITHUB_TOKEN=$(uv run python "${HERMES_HOME:-$HOME/.hermes}/skills/github/github-auth/scripts/git-credential-token.py")
-    fi
-  fi
+  # For API access, inject GITHUB_TOKEN through a secret manager. Never print it.
 fi
 echo "Using: $AUTH"
 ```
@@ -134,7 +128,7 @@ Options: `--draft`, `--reviewer user1,user2`, `--label "enhancement"`, `--base d
 BRANCH=$(git branch --show-current)
 
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   -H "Accept: application/vnd.github.v3+json" \
   https://api.github.com/repos/$OWNER/$REPO/pulls \
   -d "{
@@ -171,7 +165,7 @@ SHA=$(git rev-parse HEAD)
 
 # Query the combined status
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/status \
   | python -c "
 import sys, json
@@ -182,7 +176,7 @@ for s in data.get('statuses', []):
 
 # Also check GitHub Actions check runs (separate endpoint)
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/check-runs \
   | python -c "
 import sys, json
@@ -198,7 +192,7 @@ for cr in data.get('check_runs', []):
 SHA=$(git rev-parse HEAD)
 for i in $(seq 1 20); do
   STATUS=$(curl -s \
-    -H "Authorization: token $GITHUB_TOKEN" \
+    -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
     https://api.github.com/repos/$OWNER/$REPO/commits/$SHA/status \
     | python -c "import sys,json; print(json.load(sys.stdin)['state'])")
   echo "Check $i: $STATUS"
@@ -232,7 +226,7 @@ BRANCH=$(git branch --show-current)
 
 # List workflow runs on this branch
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   "https://api.github.com/repos/$OWNER/$REPO/actions/runs?branch=$BRANCH&per_page=5" \
   | python -c "
 import sys, json
@@ -243,7 +237,7 @@ for r in runs:
 # Get failed job logs (download as zip, extract, read)
 RUN_ID=<run_id>
 curl -s -L \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/actions/runs/$RUN_ID/logs \
   -o /tmp/ci-logs.zip
 cd /tmp && unzip -o ci-logs.zip -d ci-logs && cat ci-logs/*.txt
@@ -293,7 +287,7 @@ PR_NUMBER=<number>
 
 # Merge the PR via API (squash)
 curl -s -X PUT \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER/merge \
   -d "{
     \"merge_method\": \"squash\",
@@ -317,12 +311,12 @@ Merge methods: `"merge"` (merge commit), `"squash"`, `"rebase"`
 # Auto-merge requires the repo to have it enabled in settings.
 # This uses the GraphQL API since REST doesn't support auto-merge.
 PR_NODE_ID=$(curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER \
   | python -c "import sys,json; print(json.load(sys.stdin)['node_id'])")
 
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/graphql \
   -d "{\"query\": \"mutation { enablePullRequestAutoMerge(input: {pullRequestId: \\\"$PR_NODE_ID\\\", mergeMethod: SQUASH}) { clientMutationId } }\"}"
 ```
@@ -359,7 +353,7 @@ git push -u origin HEAD
 
 | Action | gh | git + curl |
 |--------|-----|-----------|
-| List my PRs | `gh pr list --author @me` | `curl -s -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/repos/$OWNER/$REPO/pulls?state=open"` |
+| List my PRs | `gh pr list --author @me` | `curl -s -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") "https://api.github.com/repos/$OWNER/$REPO/pulls?state=open"` |
 | View PR diff | `gh pr diff` | `git diff main...HEAD` (local) or `curl -H "Accept: application/vnd.github.diff" ...` |
 | Add comment | `gh pr comment N --body "..."` | `curl -X POST .../issues/N/comments -d '{"body":"..."}'` |
 | Request review | `gh pr edit N --add-reviewer user` | `curl -X POST .../pulls/N/requested_reviewers -d '{"reviewers":["user"]}'` |

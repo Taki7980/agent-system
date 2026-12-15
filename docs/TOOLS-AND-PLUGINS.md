@@ -1,6 +1,6 @@
 # Companion CLIs, MCP Servers & Plugins
 
-`install.mjs` installs all skills, rules, router, hooks, profiles, and configs automatically. Install the companion binaries and editor plugins below so every hook and MCP server runs at full power.
+`install.mjs` installs all skills (269 active + 334 top-level archived Hermes by default, or active-only with `--skip-archive`), rules, router, hooks, profiles, and configs using Node.js >= 18 alone. All companion binaries and editor plugins below are **optional**; `install.mjs` detects what is on `PATH` and skips missing optional hooks/MCPs cleanly (no automatic `npm install`). Install any you want so the matching hooks or MCP servers run at full power.
 
 ## 1. Companion CLIs
 
@@ -71,7 +71,7 @@ npm install -g @colbymchenry/codegraph
 - **Verify:** `codegraph --version`.
 
 ### Optional CLIs (For Specific Skills)
-- **`ast-grep`** (required by `skills-archive/hermes/ast-grep`, since the 50 MB `sg.exe` binary is excluded from Git):
+- **`ast-grep`** (required by `skills-archive/hermes/ast-grep`, routed on demand via `use ast-grep` when the archive is installed; the 50 MB `sg.exe` binary is excluded from Git):
   - Windows: `winget install ast-grep.ast-grep`
   - macOS / Linux: `brew install ast-grep`
   - npm: `npm install -g @ast-grep/cli`
@@ -95,12 +95,12 @@ After installing or toggling plugins, re-run `pwsh -File ~/.agents/link-agents.p
 
 ## 3. OpenCode Plugins (`rtk.ts` & `skill-router.ts`)
 
-Both `hooks/opencode/rtk.ts` and `hooks/opencode/skill-router.ts` are installed into `~/.config/opencode/plugins/` and import `@opencode-ai/plugin`. After running `install.mjs`, install the dependency once:
+Both `hooks/opencode/rtk.ts` and `hooks/opencode/skill-router.ts` are installed into `~/.config/opencode/plugins/` and import `@opencode-ai/plugin`. `install.mjs` does **not** run `npm install` automatically; if you use OpenCode with these plugins, install the dependency manually once:
 ```bash
 cd ~/.config/opencode && npm install
 ```
 
 ## 4. Codex & Antigravity Plugins
 
-- **Codex (`configs/codex/config.toml`):** Keeps `ponytail` and `i-have-adhd` marketplaces registered (disabled by default to save prompt overhead) and uses `# BEGIN MANAGED SKILLS` ... `# END MANAGED SKILLS` (maintained by `install.mjs` and `link-agents`) to disable static loading of all 202 library skills while `hooks.json` routes skills dynamically.
+- **Codex (`configs/codex/config.toml`):** Keeps `ponytail` and `i-have-adhd` marketplaces registered (disabled by default to save prompt overhead). `install.mjs` and `link-agents` strip any legacy `# BEGIN MANAGED SKILLS` ... `# END MANAGED SKILLS` disabled block so all 269 active library skills remain accessible in Codex & T3 Code while `hooks.json` routes skills dynamically on demand.
 - **Antigravity / Gemini (`configs/gemini/`):** Enables the `dev-efficiency` plugin (`~/.gemini/config/plugins/dev-efficiency/`) alongside `swarm`, wiring canonical `AGENTS.md` (hardlink), `skill-router.js --antigravity` (`PreInvocation`), and Windows-safe `rtk-antigravity-hook.js` (`PreToolUse`).

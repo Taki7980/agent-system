@@ -15,10 +15,10 @@ into `gsd-capture` (with `--note`, default, `--backlog`, `--seed` modes) by
 
 | User wants | Read |
 |---|---|
-| Explore an idea or opportunity | Read `skills/explore/SKILL.md` |
-| Sketch out a rough design or plan | Read `skills/sketch/SKILL.md` |
-| Time-boxed technical spike | Read `skills/spike/SKILL.md` |
-| Write a spec for a phase | Read `skills/spec-phase/SKILL.md` |
-| Capture a thought (todo / note / backlog / seed) | Read `skills/capture/SKILL.md` |
+| Explore an idea or opportunity | Read `../explore/SKILL.md` |
+| Sketch out a rough design or plan | Read `../gsd-sketch/SKILL.md` |
+| Time-boxed technical spike | Read `../spike/SKILL.md` |
+| Write a spec for a phase | Read `../spec-phase/SKILL.md` |
+| Capture a thought (todo / note / backlog / seed) | Read `../capture/SKILL.md` |
 
-Read the matched sub-skill's SKILL.md and follow its instructions. The `skills/<name>/SKILL.md` paths in the right column are relative to this skill's own directory.
+Read the matched sub-skill's SKILL.md and follow its instructions. The `../<name>/SKILL.md` paths in the right column are relative to this skill's own directory.

@@ -1,6 +1,6 @@
 ---
 name: 1password
-description: Set up op CLI, sign in, and read or inject secrets.
+description: Set up the 1Password CLI and inject secrets into authorized processes without displaying values.
 version: 1.0.0
 author: arceus77-7, enhanced by Hermes Agent
 license: MIT
@@ -39,15 +39,9 @@ Use this skill when the user wants secrets managed through 1Password instead of 
 
 ## Authentication Methods
 
-### Service Account (recommended for Hermes)
+### Service Account
 
-Set `OP_SERVICE_ACCOUNT_TOKEN` in `${HERMES_HOME:-~/.hermes}/.env` (the skill will prompt for this on first load).
-No desktop app needed. Supports `op read`, `op inject`, `op run`.
-
-```bash
-export OP_SERVICE_ACCOUNT_TOKEN="your-token-here"
-op whoami  # verify — should show Type: SERVICE_ACCOUNT
-```
+Supply `OP_SERVICE_ACCOUNT_TOKEN` through a protected secret manager, scoped to the vaults required for the task. Verify with `op whoami` in a private terminal.
 
 ### Desktop App Integration (interactive)
 
@@ -55,12 +49,9 @@ op whoami  # verify — should show Type: SERVICE_ACCOUNT
 2. Ensure app is unlocked
 3. Run `op signin` and approve the biometric prompt
 
-### Connect Server (self-hosted)
+### Connect Server
 
-```bash
-export OP_CONNECT_HOST="http://localhost:8080"
-export OP_CONNECT_TOKEN="your-connect-token"
-```
+Configure `OP_CONNECT_HOST` and inject `OP_CONNECT_TOKEN` through a secret manager.
 
 ## Setup
 
@@ -106,11 +97,7 @@ tmux -S "$SOCKET" send-keys -t "$SESSION":0.0 -- "eval \"\$(op signin --account 
 # Verify auth
 tmux -S "$SOCKET" send-keys -t "$SESSION":0.0 -- "op whoami" Enter
 
-# Example read
-tmux -S "$SOCKET" send-keys -t "$SESSION":0.0 -- "op read 'op://Private/Npmjs/one-time password?attribute=otp'" Enter
-
-# Capture output when needed
-tmux -S "$SOCKET" capture-pane -p -J -t "$SESSION":0.0 -S -200
+# Keep the terminal private. Never capture the session or display vault contents.
 
 # Cleanup
 tmux -S "$SOCKET" kill-session -t "$SESSION"
@@ -118,23 +105,7 @@ tmux -S "$SOCKET" kill-session -t "$SESSION"
 
 ## Common Operations
 
-### Read a secret
-
-```bash
-op read "op://app-prod/db/password"
-```
-
-### Get OTP
-
-```bash
-op read "op://app-prod/npm/one-time password?attribute=otp"
-```
-
-### Inject into template
-
-```bash
-echo "db_password: {{ op://app-prod/db/password }}" | op inject
-```
+Use secret references with `op run`. Do not fetch raw values or one-time codes into agent output.
 
 ### Run a command with secret env var
 
@@ -145,7 +116,7 @@ op run -- sh -c '[ -n "$DB_PASSWORD" ] && echo "DB_PASSWORD is set" || echo "DB_
 
 ## Guardrails
 
-- Never print raw secrets back to user unless they explicitly request the value.
+- Never print credentials or one-time codes, including in debug logs.
 - Prefer `op run` / `op inject` instead of writing secrets into files.
 - If command fails with "account is not signed in", run `op signin` again in the same tmux session.
 - If desktop app integration is unavailable (headless/CI), use service account token flow.

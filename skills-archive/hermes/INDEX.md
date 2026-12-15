@@ -1,9 +1,9 @@
 # Archived Hermes skills
 
-Not loaded by any tool. Grep this file for a keyword, then read `<path>/SKILL.md`.
+Available on demand through the skill router. Grep this file for a keyword, then read `<path>/SKILL.md`.
 Specialist role profiles: `../../profiles/`.
 
-- `1password`: Set up op CLI, sign in, and read or inject secrets.
+- `1password`: Set up the 1Password CLI and inject secrets into authorized processes without displaying values.
 - `3-statement-model`: Build integrated IS/BS/CF financial workbooks in Excel.
 - `accelerate`: Run PyTorch training across GPUs with minimal changes.
 - `accessibility-audit`: Use to audit digital accessibility against WCAG and user needs.
@@ -82,7 +82,7 @@ Specialist role profiles: `../../profiles/`.
 - `deprecation-and-migration`: Manages deprecation and migration. Use when removing old systems, APIs, or features. Use when migrating users from one implementation to ano
 - `design-md`: Author/validate/export Google's DESIGN.md token spec files.
 - `discuss-phase`: Gather phase context through adaptive questioning before planning.
-- `doc-render`: 
+- `doc-render`: Render documents across PDF, DOCX, PPTX, HTML, LaTeX, and Typst using local tools and ordered fallbacks with strict security validation.
 - `docker-management`: Manage Docker containers, images, volumes, and Compose.
 - `docs-update`: Generate or update project documentation verified against the codebase
 - `document-evidence-audit`: Use to audit documents, reports, research, datasets, and work products.
@@ -129,12 +129,15 @@ Specialist role profiles: `../../profiles/`.
 - `graphify`: Use when querying large codebases. Builds a knowledge graph.
 - `grok`: Delegate coding to xAI Grok Build CLI (features, PRs).
 - `grounded-citations`: Ground answers and documents in cited, verifiable sources.
+- `gsd-code-review`: Review source files changed during a phase for bugs, security issues, and code quality problems
+- `gsd-graphify`: Build, query, and inspect the project knowledge graph in .planning/graphs/
 - `gsd-ns-context`: codebase intel | map graphify docs learnings mempalace
 - `gsd-ns-ideate`: exploration capture | explore sketch spike spec capture
 - `gsd-ns-manage`: config workspace | workstreams thread update ship inbox
 - `gsd-ns-project`: project lifecycle | milestones audits summary
 - `gsd-ns-review`: quality gates | code review debug audit security eval ui
 - `gsd-ns-workflow`: workflow | discuss plan execute verify phase progress
+- `gsd-sketch`: Sketch UI/design ideas with throwaway HTML mockups, or propose what to sketch next (frontier mode)
 - `guidance`: Constrain LLM output with grammars; guarantee valid JSON.
 - `har-derived-api-client`: Record a site's XHR into a HAR, derive an HTTP client.
 - `health`: Diagnose planning directory health and optionally repair issues

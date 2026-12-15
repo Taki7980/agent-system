@@ -44,5 +44,5 @@ On Windows, closing the T3 Code window normally exits the app and there is no na
 - Left-clicking the tray icon restores the window; right-clicking gives `Open T3 Code`, `Hide to tray`, and `Quit T3 Code` (graceful shutdown).
 
 To enable on Windows:
-1. Run `node install.mjs --with-tray` (installs `~/bin/T3CodeTray.ps1`).
+1. Run `node install.mjs --with-tray` (or `node install.mjs --tools=t3 --with-tray` for T3 Code only), which installs `~/bin/T3CodeTray.ps1` and `~/bin/T3CodeTray.vbs`.
 2. Optionally copy `configs/t3-code/T3CodeTray.vbs` into `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\T3 Code Tray.vbs` to launch hidden at logon.

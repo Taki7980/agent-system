@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"{{HOME}}/.claude/hooks/skill-router.js\"",
+            "command": "node \"{{HOME}}/.agents/scripts/skill-router.js\" --codex",
             "timeout": 5,
             "statusMessage": "Routing skills..."
           }

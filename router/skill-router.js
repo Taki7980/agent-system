@@ -1,35 +1,50 @@
 // Canonical skill router v5 for Claude Code, Codex, Antigravity, OpenCode, and CLI queries.
-// Indexes ~/.agents/skills + extra provider roots + workspace overrides (disk cache index-v5.json)
-// and combines prompt sanitization, pure-question filtering, weighted symptom rules, precomputed BM25,
-// workspace tie-breaking, conflict-group dedup, explicit-mention guards, and size-aware slot-2 gating (MAX=2).
+// Indexes ~/.agents/skills + extra provider roots + ~/.agents/skills-archive/hermes (explicit/rules only) + workspace overrides
+// (disk cache index-v5.json isolated per AGENT_SYSTEM_HOME) and combines prompt sanitization, pure-question filtering,
+// weighted symptom rules, precomputed BM25, workspace tie-breaking, conflict-group dedup, explicit-mention guards,
+// and size-aware slot-2 gating (MAX=2).
 const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const SKILLS = path.join(os.homedir(), '.agents', 'skills');
-const TMP_ROOT = path.join(os.tmpdir(), 'agent-skill-router');
+const HOME_DIR = path.resolve((process.env.AGENT_SYSTEM_HOME || '').trim() || os.homedir());
+const HOME_CACHE_KEY = crypto.createHash('sha1').update(process.platform === 'win32' ? HOME_DIR.toLowerCase() : HOME_DIR).digest('hex').slice(0, 12);
+const SKILLS = path.join(HOME_DIR, '.agents', 'skills');
+const ARCHIVE_HERMES = path.join(HOME_DIR, '.agents', 'skills-archive', 'hermes');
+const TMP_ROOT = path.join(os.tmpdir(), 'agent-skill-router', HOME_CACHE_KEY);
 const CACHE_FILE = path.join(TMP_ROOT, 'index-v5.json');
 const WS_CACHE_DIR = path.join(TMP_ROOT, 'ws-cache');
 const SESSION_DIR = path.join(TMP_ROOT, 'sessions');
 const PRUNE_MARKER = path.join(TMP_ROOT, '.last-prune');
 const CACHE_VERSION = 5;
-const CACHE_SCHEMA = 2;
+const CACHE_SCHEMA = 4;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 const MAX = 2;
 
 const EXTRA_GLOBAL_ROOTS = [
-  path.join(os.homedir(), '.claude', 'skills', 'synced'),
-  path.join(os.homedir(), '.claude', 'plugins', 'cache'),
-  path.join(os.homedir(), '.codex', 'skills'),
-  path.join(os.homedir(), '.codex', 'plugins', 'cache'),
-  path.join(os.homedir(), '.gemini', 'config', 'plugins'),
-  path.join(os.homedir(), '.gemini', 'antigravity-cli', 'builtin', 'skills'),
+  path.join(HOME_DIR, '.claude', 'skills', 'synced'),
+  path.join(HOME_DIR, '.claude', 'plugins', 'cache'),
+  path.join(HOME_DIR, '.codex', 'skills'),
+  path.join(HOME_DIR, '.codex', 'plugins', 'cache'),
+  path.join(HOME_DIR, '.gemini', 'config', 'plugins'),
+  path.join(HOME_DIR, '.gemini', 'antigravity-cli', 'builtin', 'skills'),
 ];
 
 const IGNORE_DIRS = new Set(['node_modules', '.git', '.staging', '.trash']);
+
+const OPTIONAL_RULE_SKILLS = new Set([
+  'ast-grep',
+  'code-review-graph',
+  'fastmcp',
+  'windows-powershell-engineering',
+  'mcp-server-engineering',
+  'terraform-cloud-iac',
+  'agent-evals-harness',
+  'git-worktrees-stacked-prs',
+]);
 
 const CONFLICT_GROUPS = [
   ['full-send', 'full-stop'],
@@ -44,6 +59,7 @@ const CONFLICT_GROUPS = [
   ['handoff', 'claude-handoff'],
   ['find-security-vulnerabilities-in-code', 'owasp-top-10-testing', 'api-security-testing', 'application-security-testing', 'web-app-penetration-testing', 'penetration-testing-with-strix', 'managed-pentesting-with-strix'],
   ['writing-for-agents', 'writing-great-skills', 'skill-creator'],
+  ['mcp-server-engineering', 'fastmcp'],
 ];
 
 const GROUP_OF = new Map();
@@ -199,6 +215,14 @@ const AUTO_INTENT = {
   'animate': /\b(animat\w+|motion|transition|gsap|framer|micro-?interaction|spring|keyframe)\b/i,
   'review-animations': /\b(animat\w+|motion|transition|gsap|framer|micro-?interaction)\b/i,
   'setup-ts-deep-modules': /\b(dependency-cruiser|deep modules?)\b/i,
+  'windows-powershell-engineering': /\b(powershell|pwsh|pester|cmdlet\w*|executionpolicy|windows (?:registry|service|scheduled task))\b|\.(?:ps1|psm1)\b|(?:^|[\s(`])\$lastexitcode\b/i,
+  'mcp-server-engineering': /\b(mcp server\w*|model context protocol|@modelcontextprotocol|mcp[- ](?:tool\w*|resource\w*|transport|inspector))\b/i,
+  'fastmcp': /\b(fastmcp|gofastmcp|python.*mcp)\b|(?:^|[\s(`])@mcp\./i,
+  'terraform-cloud-iac': /\b(terraform|opentofu|terragrunt|tfstate|state lock\w*|remote backend|hcl\b|hcp terraform|infrastructure as code|cloud iac|aws cdk|pulumi)\b|\.tfvars?\b/i,
+  'agent-evals-harness': /\b(eval(?:uation)? harness|agent eval\w*|llm eval\w*|golden (?:dataset|eval|set)|llm[- ]as[- ](?:a[- ])?judge|pass[@^]k|trajectory eval\w*|eval (?:suite|rubric|grader)|promptfoo|braintrust|inspect[- ]ai|ragas|deepeval)\b/i,
+  'git-worktrees-stacked-prs': /\b(git worktrees?|worktree|stacked prs?|stacked pull requests?|pr stack\w*|stacked branch\w*|update-refs)\b/i,
+  'ast-grep': /\b(ast[- ]?grep|sgconfig\.ya?ml|structural (?:code )?(?:search|rewrite)|ast[- ]aware|codemod\w*)\b/i,
+  'code-review-graph': /\b(code[- ]review[- ]graph|callers_of|callees_of|tests_for|importers_of)\b|(?:^|[\s/\\`])\.code-review-graph\b/i,
 };
 
 const GENERIC_NAME_WORDS = new Set((
@@ -210,7 +234,11 @@ const GENERIC_NAME_WORDS = new Set((
   'index theme plugin coverage extract generate migrate migration correct remember recall reflect ' +
   'reframe promote morning pets documents presentations spreadsheets automation conversations ' +
   'visualize triage handoff retro modernize animate architect arena bro council grilling ' +
-  'interrogate ketchup sharpen swarm takeover brainstorming qa pr pw'
+  'interrogate ketchup sharpen swarm takeover brainstorming qa pr pw ' +
+  'accelerate autonomous blackbox box canvas capture cleanup clip codex debug dogfood explore ' +
+  'forensics godmode guidance health help import inbox instructor judge manager maps next ' +
+  'obsidian onboard opencode outlines phase pretext progress quick settings ship shop sketch ' +
+  'slime spike stats stocks surface telephony thread undo update watchers workspace workstreams'
 ).split(' '));
 
 function normSkillName(name) {
@@ -251,8 +279,11 @@ const WEIGHTED_RULES = [
   [/\b(open|file|create|raise|make) (a |the |my )?(pr|pull request)\b/i, ['file-pr'], 16],
   [/\bcommit message\b|\bwrite (a |the )?commit\b/i, ['caveman-commit'], 15],
   [/\b(git bisect|(which|what) commit broke|find\b.*\bcommit\b.*\bbroke|interactive rebase|cherry[- ]pick|semver|release (process|notes|automation)|changelog|feature flag|rollback plan)\b/i, ['git-release-workflow'], 15],
+  [/\b(git worktrees?|worktree (?:add|list|prune|remove|cleanup|isolation)|stacked prs?|stacked pull requests?|pr stack\w*|stacked branch\w*|rebase --update-refs|update-refs|graphite\b.*\b(?:stack|pr)|gh[- ]stack)\b/i, ['git-worktrees-stacked-prs'], 17],
 
   // Architecture, review, prompts & workflows
+  [/\b(ast[- ]?grep|sgconfig\.ya?ml|structural (?:code )?(?:search|rewrite|pattern|lint)|ast[- ]aware (?:search|rewrite|codemod)|codemod\w*)\b/i, ['ast-grep'], 17],
+  [/\b(code[- ]review[- ]graph|crg\b.*\b(?:graph|query|impact|review|build|update|repo)|callers_of|callees_of|tests_for|inheritors_of|importers_of|(?:ast|tree[- ]sitter|dependency) (?:knowledge )?graph|ai-workflow graph sync)\b|(?:^|[\s/\\`])\.code-review-graph\b/i, ['code-review-graph'], 17],
   [/\bcouncil\b/i, ['council'], 16],
   [/\bwhy (was|were|is|are|did|does|do) (this|that|it|we|they|the)\b.*\b(built|designed|written|chosen|picked|added|done|way|like this)\b|\bdesign rationale\b|\bpostmortem\b/i, ['why'], 15],
   [/\bblast radius\b|\bwhat (could|would|might|will) (this|it|the change)\b.*\bbreak\b|\bbreak (anything|something) else\b/i, ['blast-radius'], 15],
@@ -271,7 +302,13 @@ const WEIGHTED_RULES = [
   [/\b(system design|distributed system\w*|message queue|kafka|rabbitmq|sqs|event[- ]driven|outbox pattern|dual writes?|publish\w* events? reliably|redis cach\w*|cache invalidat\w*|cache stampede|backpressure|load shedding|sharding|load balanc\w*|scal(e|ing) architecture|distributed lock)\b/i, ['system-design'], 15],
   [/\b(circuit breaker|exponential backoff|retry logic|retry policy|jitter|dead[- ]letter|dlq|graceful shutdown|bulkhead|fault toleran\w*|resilien\w*)\b/i, ['resilience-patterns'], 16],
   [/\b(traffic spikes?\b.*\b(crash\w*|timeout|fail\w*)|downstream\b.*\b(times? out|timeout|fail\w*|down)|(crash\w*|fail\w*)\b.*\b(traffic spikes?|downstream\b.*\btimes? out))\b/i, ['resilience-patterns'], 16],
-  [/\b(dockerfile|docker compose|docker image|container image|containeriz\w*|runs? as root|non-root|kubernetes|k8s|helm chart|terraform|iac\b|github actions?|ci\/?cd|deployment pipeline|zero[- ]downtime deploy\w*)\b/i, ['devops-cicd'], 15],
+  [/\b(dockerfile|docker compose|docker image|container image|containeriz\w*|runs? as root|non-root|kubernetes|k8s|helm chart|github actions?|ci\/?cd|deployment pipeline|zero[- ]downtime deploy\w*)\b/i, ['devops-cicd'], 15],
+  [/\b(terraform|opentofu|terragrunt|tfstate|state lock\w*|remote backend|hcl\b|hcp terraform|terraform cloud|infrastructure as code|cloud iac|aws cdk|pulumi)\b|\.tfvars?\b/i, ['terraform-cloud-iac'], 17],
+  [/\b(terraform|iac\b)\b/i, ['devops-cicd'], 12],
+  [/\b(powershell|pwsh|pester|cmdlet\w*|executionpolicy|set-executionpolicy|get-ciminstance|register-scheduledtask|winget|windows (?:service|registry|scheduled task|path quoting)|pscustomobject)\b|\.(?:ps1|psm1)\b|(?:^|[\s(`])\$lastexitcode\b/i, ['windows-powershell-engineering'], 16],
+  [/\b(fastmcp|gofastmcp)\b|(?:^|[\s(`])@mcp\.(?:tool|resource|prompt)\b|\bpython\b.*\bmcp server\b|\bmcp server\b.*\bpython\b/i, ['fastmcp'], 20],
+  [/\b(mcp server\w*|model context protocol|mcp[- ](?:tool\w*|resource\w*|prompt\w*|transport|inspector|client|auth)|streamable[- ]http\b.*\bmcp\b|\bmcp\b.*\b(?:stdio|streamable[- ]http|json-rpc|tool schema\w*|server))\b|(?:^|[\s(`])@modelcontextprotocol\/sdk\b/i, ['mcp-server-engineering'], 16],
+  [/\b(eval(?:uation)? harness|agent eval\w*|llm eval\w*|golden (?:dataset|eval|set)|llm[- ]as[- ](?:a[- ])?judge|pass[@^]k|trajectory eval\w*|tool[- ]call eval\w*|eval (?:suite|dataset|benchmark|rubric|grader|pipeline)|promptfoo|braintrust|inspect[- ]ai|ragas|deepeval)\b/i, ['agent-evals-harness'], 17],
   [/\b(profil(e|ing)|flamegraph|memory leak|cpu spike|benchmark\w*|core web vitals|lcp|cls|inp|lighthouse|page jumps?|layout shift|bundle size|tree[- ]?shak\w*|load test\w*|latency bottleneck|perf(ormance)? optimiz\w*|p9[59] latency)\b/i, ['performance-engineering'], 15],
   [/\b(opentelemetry|otel|distributed trac\w*|structured log\w*|json logs?|(request|correlation|trace) ids?|trace (failures?|requests?) across|prometheus|grafana|slo|sli|alerting|incident (response|triage)|outage)\b/i, ['observability-incidents'], 15],
   [/\b(tdd|test-first|test first|red-green)\b/i, ['tdd'], 16],
@@ -307,8 +344,8 @@ const WEIGHTED_RULES = [
   [/\b(refactor\w*|restructur\w+)\b/i, ['safe-refactor'], 14],
   [/\breview (my |the |this )?(code|pr|diff|changes|branch|commit)\b|\bcode review\b/i, ['review-agent'], 15],
   [/\b(kpis?|scorecard|wbr|mbr|qbr)\b/i, ['design-kpis', 'kpi-reporting'], 15],
-  [/\b(csv|parquet|data quality|dataset)\b/i, ['duckdb', 'analyze-data-quality'], 15],
-  [/\b(charts?|graphs?|plots?|data vi[sz]\w*|visuali[sz]e data)\b/i, ['visualize-data'], 15],
+  [/\b(csv|parquet|data quality)\b|(?<!golden |eval |evaluation |test )\bdataset\b/i, ['duckdb', 'analyze-data-quality'], 15],
+  [/\b(charts?|plots?|data vi[sz]\w*|visuali[sz]e data)\b|(?<!code-review-|ast |knowledge |dependency |call |import |tree-sitter )\bgraphs?\b/i, ['visualize-data'], 15],
   [/\b(humani[sz]e|ai-sounding|sounds? like ai)\b/i, ['humanizer'], 15],
   [/\b(write|edit|create|improve) (a |the |my |this )?(skill|agents\.md|claude\.md)\b/i, ['writing-for-agents'], 16],
   [/\bgrill me\b|\bstress-test (my|this|the) (plan|idea|design)\b/i, ['grilling'], 16],
@@ -434,8 +471,10 @@ function computeBm25Meta(autoDocs) {
 
 function hydrateDoc(d) {
   const terms = d.terms || [];
+  const aliases = Array.isArray(d.aliases) ? d.aliases : [];
   return {
     name: d.name,
+    aliases,
     filePath: d.filePath,
     autoBm25: d.autoBm25 !== false,
     nameSet: new Set(d.nameToks),
@@ -444,7 +483,7 @@ function hydrateDoc(d) {
     docLen: d.docLen || terms.length,
     fmChars: d.fmChars || 0,
     bodyBytes: d.bodyBytes || 0,
-    explicitRe: compileExplicitRe(d.name),
+    explicitRes: [d.name, ...aliases].map(compileExplicitRe),
   };
 }
 
@@ -466,6 +505,9 @@ function collectSkillFilesFromRoot(rootDir, seenRealDirs, byName, opts = {}) {
   let maxMtime = 0;
   const maxDepth = opts.maxDepth ?? 8;
   const preferFrontmatterName = Boolean(opts.preferFrontmatterName);
+  const topLevelOnly = Boolean(opts.topLevelOnly);
+  const autoBm25 = opts.autoBm25 !== undefined ? Boolean(opts.autoBm25) : true;
+  const collectAliases = Boolean(opts.collectAliases);
 
   function walk(dir, depth) {
     if (depth > maxDepth) return;
@@ -480,25 +522,37 @@ function collectSkillFilesFromRoot(rootDir, seenRealDirs, byName, opts = {}) {
 
     for (const e of entries) {
       if (IGNORE_DIRS.has(e.name) || e.name.startsWith('.replaced-')) continue;
+      if (topLevelOnly && depth === 0 && e.name.startsWith('_')) continue;
       const full = path.join(dir, e.name);
-      if (e.isFile() && e.name.toLowerCase() === 'skill.md') {
+      if ((e.isFile() || e.isSymbolicLink()) && e.name.toLowerCase() === 'skill.md') {
+        if (topLevelOnly && depth === 0) continue;
         try {
           const st = fs.statSync(full);
           if (!st.isFile()) continue;
           const dirName = path.basename(dir);
           let skillName = dirName;
           let parsed = null;
-          if (preferFrontmatterName) {
+          if (preferFrontmatterName || collectAliases) {
             parsed = frontmatter(head(full));
-            if (parsed.fm.name) skillName = parsed.fm.name;
+            if (preferFrontmatterName && parsed.fm.name) skillName = parsed.fm.name;
           }
           const normKey = normSkillName(skillName);
-          if (skillName && !byName.has(normKey)) {
-            byName.set(normKey, [skillName, full, st.size, parsed]);
+          const aliasList = [];
+          if (collectAliases && parsed) {
+            if (preferFrontmatterName && dirName && normSkillName(dirName) !== normKey) {
+              aliasList.push(dirName);
+            } else if (!preferFrontmatterName && parsed.fm.name && normSkillName(parsed.fm.name) !== normKey) {
+              aliasList.push(parsed.fm.name);
+            }
+          }
+          if (skillName && (!byName.has(normKey) ||
+              (depth === 1 && byName.get(normKey)[1].startsWith(rootDir + path.sep) &&
+               path.dirname(path.dirname(byName.get(normKey)[1])) !== rootDir))) {
+            byName.set(normKey, [skillName, full, st.size, parsed, autoBm25, aliasList]);
             if (st.mtimeMs > maxMtime) maxMtime = st.mtimeMs;
           }
         } catch { /* ignore */ }
-      } else if (e.isDirectory() || e.isSymbolicLink()) {
+      } else if (depth < maxDepth && (e.isDirectory() || e.isSymbolicLink())) {
         try {
           if (fs.statSync(full).isDirectory()) walk(full, depth + 1);
         } catch { /* ignore */ }
@@ -510,8 +564,23 @@ function collectSkillFilesFromRoot(rootDir, seenRealDirs, byName, opts = {}) {
   return maxMtime;
 }
 
+function resolveUniqueAliases(byName) {
+  const claimedNorms = new Set(byName.keys());
+  return [...byName.values()].map(([n, file, bodyBytes, parsed, autoBm25, aliasList]) => {
+    const aliases = [];
+    for (const a of (aliasList || [])) {
+      const ak = normSkillName(a);
+      if (!claimedNorms.has(ak)) {
+        claimedNorms.add(ak);
+        aliases.push(a);
+      }
+    }
+    return [n, file, bodyBytes, parsed, autoBm25, aliases];
+  });
+}
+
 function buildGlobalSkillDocs(dir = SKILLS, useCache = true) {
-  const roots = dir === SKILLS ? [SKILLS, ...EXTRA_GLOBAL_ROOTS] : [dir];
+  const roots = dir === SKILLS ? [SKILLS, ...EXTRA_GLOBAL_ROOTS, ARCHIVE_HERMES] : [dir];
   const fastSig = useCache && dir === SKILLS ? computeFastSig(roots) : '';
   let cached = null;
   if (useCache && dir === SKILLS) {
@@ -521,6 +590,7 @@ function buildGlobalSkillDocs(dir = SKILLS, useCache = true) {
         cached &&
         cached.version === CACHE_VERSION &&
         cached.schema === CACHE_SCHEMA &&
+        cached.home === HOME_DIR &&
         cached.fastSig === fastSig &&
         typeof cached.builtAt === 'number' &&
         (Date.now() - cached.builtAt) < CACHE_TTL_MS &&
@@ -537,15 +607,20 @@ function buildGlobalSkillDocs(dir = SKILLS, useCache = true) {
   const byName = new Map();
   let maxMtime = 0;
   for (let i = 0; i < roots.length; i++) {
+    const isPrimary = i === 0;
+    const isArchive = dir === SKILLS && i === roots.length - 1;
     const m = collectSkillFilesFromRoot(roots[i], seenRealDirs, byName, {
-      preferFrontmatterName: i > 0,
-      maxDepth: i === 0 ? 4 : 7,
+      preferFrontmatterName: !isPrimary,
+      maxDepth: isPrimary ? 4 : (isArchive ? 1 : 7),
+      topLevelOnly: isArchive,
+      autoBm25: isPrimary,
+      collectAliases: isPrimary || isArchive,
     });
     if (m > maxMtime) maxMtime = m;
   }
-  const skillFiles = [...byName.values()].sort((a, b) => a[0].localeCompare(b[0]));
-  const sig = `${CACHE_VERSION}:${CACHE_SCHEMA}:${skillFiles.length}:${Math.round(maxMtime)}:${crypto.createHash('sha1').update(skillFiles.map((x) => `${x[0]}:${x[1]}`).join('\n')).digest('hex').slice(0, 12)}`;
-  if (useCache && dir === SKILLS && cached && cached.schema === CACHE_SCHEMA && cached.sig === sig && Array.isArray(cached.docs)) {
+  const skillFiles = resolveUniqueAliases(byName).sort((a, b) => a[0].localeCompare(b[0]));
+  const sig = `${CACHE_VERSION}:${CACHE_SCHEMA}:${skillFiles.length}:${Math.round(maxMtime)}:${crypto.createHash('sha1').update(skillFiles.map((x) => `${x[0]}:${x[1]}:${x[5].join(',')}`).join('\n')).digest('hex').slice(0, 12)}`;
+  if (useCache && dir === SKILLS && cached && cached.schema === CACHE_SCHEMA && cached.home === HOME_DIR && cached.sig === sig && Array.isArray(cached.docs)) {
     try {
       cached.fastSig = fastSig;
       cached.builtAt = Date.now();
@@ -558,7 +633,7 @@ function buildGlobalSkillDocs(dir = SKILLS, useCache = true) {
 
   const docs = [];
   const rawDocs = [];
-  for (const [n, file, bodyBytes, preParsed] of skillFiles) {
+  for (const [n, file, bodyBytes, preParsed, autoBm25, aliases] of skillFiles) {
     let parsed = preParsed;
     if (!parsed) {
       try { parsed = frontmatter(head(file)); } catch (e) { process.stderr.write(`skill-router: ${n}: ${e.message}\n`); continue; }
@@ -568,9 +643,11 @@ function buildGlobalSkillDocs(dir = SKILLS, useCache = true) {
     const terms = [...nameToks, ...nameToks, ...nameToks, ...tokens(parsed.fm.description || '')];
     const tf = buildTf(terms);
     const docLen = terms.length;
-    const autoBm25 = filePath.includes('/.agents/skills/');
-    docs.push({ name: n, filePath, autoBm25, nameSet: new Set(nameToks), terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes, fm: parsed.fm, explicitRe: compileExplicitRe(n) });
-    rawDocs.push({ name: n, filePath, autoBm25, nameToks, terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes });
+    const explicitRes = [n, ...aliases].map(compileExplicitRe);
+    docs.push({ name: n, aliases, filePath, autoBm25, nameSet: new Set(nameToks), terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes, fm: parsed.fm, explicitRes });
+    const rawDoc = { name: n, filePath, autoBm25, nameToks, terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes };
+    if (aliases.length) rawDoc.aliases = aliases;
+    rawDocs.push(rawDoc);
   }
   const bm25Meta = computeBm25Meta(docs.filter((d) => d.autoBm25 !== false));
   docs._bm25Meta = bm25Meta;
@@ -580,6 +657,7 @@ function buildGlobalSkillDocs(dir = SKILLS, useCache = true) {
       fs.writeFileSync(CACHE_FILE, JSON.stringify({
         version: CACHE_VERSION,
         schema: CACHE_SCHEMA,
+        home: HOME_DIR,
         fastSig,
         builtAt: Date.now(),
         sig,
@@ -611,6 +689,7 @@ function loadWorkspaceSkillDocs(resolved, useCache = true) {
         cached &&
         cached.version === CACHE_VERSION &&
         cached.schema === CACHE_SCHEMA &&
+        cached.home === HOME_DIR &&
         cached.cwd === resolved &&
         cached.fastSig === wsFastSig &&
         typeof cached.builtAt === 'number' &&
@@ -625,22 +704,30 @@ function loadWorkspaceSkillDocs(resolved, useCache = true) {
   const seenRealDirs = new Set();
   const wsByName = new Map();
   for (const wr of existingRoots) {
-    collectSkillFilesFromRoot(wr, seenRealDirs, wsByName, { preferFrontmatterName: false, maxDepth: 4 });
+    collectSkillFilesFromRoot(wr, seenRealDirs, wsByName, {
+      preferFrontmatterName: false,
+      maxDepth: 4,
+      autoBm25: true,
+      collectAliases: true,
+    });
   }
   if (!wsByName.size) return [];
 
   const wsDocs = [];
   const rawWsDocs = [];
-  for (const [n, file, bodyBytes] of wsByName.values()) {
+  for (const [n, file, bodyBytes, preParsed, autoBm25, aliases] of resolveUniqueAliases(wsByName)) {
     try {
-      const parsed = frontmatter(head(file));
+      const parsed = preParsed || frontmatter(head(file));
       const filePath = file.replace(/\\/g, '/');
       const nameToks = tokens(n.replace(/[-_]/g, ' '));
       const terms = [...nameToks, ...nameToks, ...nameToks, ...tokens(parsed.fm.description || '')];
       const tf = buildTf(terms);
       const docLen = terms.length;
-      wsDocs.push({ name: n, filePath, autoBm25: true, nameSet: new Set(nameToks), terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes, fm: parsed.fm, explicitRe: compileExplicitRe(n) });
-      rawWsDocs.push({ name: n, filePath, autoBm25: true, nameToks, terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes });
+      const explicitRes = [n, ...aliases].map(compileExplicitRe);
+      wsDocs.push({ name: n, aliases, filePath, autoBm25, nameSet: new Set(nameToks), terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes, fm: parsed.fm, explicitRes });
+      const rawDoc = { name: n, filePath, autoBm25, nameToks, terms, tf, docLen, fmChars: parsed.fmChars, bodyBytes };
+      if (aliases.length) rawDoc.aliases = aliases;
+      rawWsDocs.push(rawDoc);
     } catch { /* ignore */ }
   }
   if (useCache) {
@@ -649,6 +736,7 @@ function loadWorkspaceSkillDocs(resolved, useCache = true) {
       fs.writeFileSync(wsCacheFile, JSON.stringify({
         version: CACHE_VERSION,
         schema: CACHE_SCHEMA,
+        home: HOME_DIR,
         cwd: resolved,
         fastSig: wsFastSig,
         builtAt: Date.now(),
@@ -664,18 +752,33 @@ function buildIndex(dir = SKILLS, useCache = true, cwd = '') {
   if (!cwd || typeof cwd !== 'string') return globalDocs;
   let resolved;
   try { resolved = path.resolve(cwd); } catch { return globalDocs; }
-  if (resolved === path.resolve(os.homedir()) || !fs.existsSync(resolved)) return globalDocs;
+  if (resolved === HOME_DIR || !fs.existsSync(resolved)) return globalDocs;
 
   const wsDocs = loadWorkspaceSkillDocs(resolved, useCache);
   if (!wsDocs.length) return globalDocs;
 
+  const wsClaimedAll = new Set();
+  for (const d of wsDocs) {
+    wsClaimedAll.add(normSkillName(d.name));
+    for (const a of (d.aliases || [])) wsClaimedAll.add(normSkillName(a));
+  }
   const merged = new Map();
   for (const d of wsDocs) {
     merged.set(normSkillName(d.name), d);
   }
   for (const d of globalDocs) {
     const key = normSkillName(d.name);
-    if (!merged.has(key)) merged.set(key, d);
+    if (wsClaimedAll.has(key) || merged.has(key)) continue;
+    let docToAdd = d;
+    if (d.aliases && d.aliases.some((a) => wsClaimedAll.has(normSkillName(a)))) {
+      const filteredAliases = d.aliases.filter((a) => !wsClaimedAll.has(normSkillName(a)));
+      docToAdd = {
+        ...d,
+        aliases: filteredAliases,
+        explicitRes: [d.name, ...filteredAliases].map(compileExplicitRe),
+      };
+    }
+    merged.set(key, docToAdd);
   }
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -686,13 +789,15 @@ function getIndexMeta(docs) {
   let meta = INDEX_META_CACHE.get(docs);
   if (!meta) {
     const docMap = new Map();
+    const commands = new Map();
     const autoDocs = [];
     for (const d of docs) {
       docMap.set(d.name, d);
+      for (const name of [d.name, ...(d.aliases || [])]) commands.set(name.toLowerCase(), d.name);
       if (d.autoBm25 !== false) autoDocs.push(d);
     }
     const bm25Meta = docs._bm25Meta || computeBm25Meta(autoDocs);
-    meta = { docMap, autoDocs, bm25Meta };
+    meta = { docMap, commands, autoDocs, bm25Meta };
     INDEX_META_CACHE.set(docs, meta);
   }
   return meta;
@@ -760,7 +865,7 @@ function detectRepoBoosts(cwd) {
   if (!cwd || typeof cwd !== 'string') return boosts;
   let resolved;
   try { resolved = path.resolve(cwd); } catch { return boosts; }
-  if (resolved === path.resolve(os.homedir()) || !fs.existsSync(resolved)) return boosts;
+  if (resolved === HOME_DIR || !fs.existsSync(resolved)) return boosts;
 
   const has = (f) => fs.existsSync(path.join(resolved, f));
   const bump = (name, val) => { boosts[name] = Math.max(boosts[name] || 0, val); };
@@ -770,6 +875,7 @@ function detectRepoBoosts(cwd) {
   if (has('pyproject.toml') || has('requirements.txt')) bump('python-engineering', 2.0);
   if (has('pnpm-workspace.yaml') || has('turbo.json') || has('nx.json')) bump('monorepo-build-tooling', 2.0);
   if (has('Dockerfile') || has('docker-compose.yml') || has('compose.yaml')) bump('devops-cicd', 1.5);
+  if (has('main.tf') || has('terraform.tf') || has('.terraform.lock.hcl')) bump('terraform-cloud-iac', 2.0);
 
   const pkgPath = path.join(resolved, 'package.json');
   if (fs.existsSync(pkgPath)) {
@@ -787,10 +893,22 @@ function detectRepoBoosts(cwd) {
 }
 
 function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
-  if (!prompt || /^\s*\//.test(prompt)) {
+  if (!prompt) {
     return { cleaned: '', pureQuestion: false, boosts: {}, picked: [], candidates: [] };
   }
-  const { docMap, autoDocs, bm25Meta } = getIndexMeta(docs);
+  const { docMap, commands, autoDocs, bm25Meta } = getIndexMeta(docs);
+  // A standalone skill request needs no fuzzy matches or repository scan.
+  const exact = prompt.trim().match(/^(?:use\s+)?[/$@](\S+)$/i);
+  const name = exact && commands.get(exact[1].toLowerCase());
+  if (name) {
+    const candidate = { name, explicit: true, totalScore: 100, ruleScore: 0, ruleHits: 0,
+      bm25Score: 0, repoBoost: 0, bodyBytes: docMap.get(name).bodyBytes, sources: ['explicit'], status: 'kept' };
+    return { cleaned: prompt.trim(), pureQuestion: false, boosts: {}, picked: [name], candidates: [candidate] };
+  }
+  const command = prompt.trim().match(/^\/(\S*)/);
+  if (command && !commands.has(command[1].toLowerCase())) {
+    return { cleaned: '', pureQuestion: false, boosts: {}, picked: [], candidates: [] };
+  }
   const boosts = detectRepoBoosts(cwd);
 
   const candidates = new Map();
@@ -811,8 +929,8 @@ function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
 
   const lowerCleaned = cleaned.toLowerCase();
   for (const d of docs) {
-    const re = d.explicitRe || (d.explicitRe = compileExplicitRe(d.name));
-    if (re.test(lowerCleaned)) {
+    const res = d.explicitRes || (d.explicitRes = [d.name, ...(d.aliases || [])].map(compileExplicitRe));
+    if (res.some((re) => re.test(lowerCleaned))) {
       const c = ensure(d.name);
       c.explicit = true;
       c.sources.push('explicit');
@@ -977,14 +1095,26 @@ function audit(dir = SKILLS) {
     if (fmChars > 500) warnings.push(`Large frontmatter (${fmChars} chars): ${e.name}`);
     names.add(e.name);
   }
-  for (const [, skills] of WEIGHTED_RULES) {
-    for (const s of skills) {
-      if (!names.has(s)) errors.push(`Rule references missing skill: ${s}`);
+  const totalDocs = buildIndex(dir, false);
+  const indexedNames = new Set(names);
+  for (const d of totalDocs) {
+    indexedNames.add(d.name);
+    indexedNames.add(normSkillName(d.name));
+    for (const a of (d.aliases || [])) {
+      indexedNames.add(a);
+      indexedNames.add(normSkillName(a));
     }
   }
-  const totalDocs = buildIndex(dir, false);
+  for (const [, skills] of WEIGHTED_RULES) {
+    for (const s of skills) {
+      if (!indexedNames.has(s) && !indexedNames.has(normSkillName(s))) {
+        if (OPTIONAL_RULE_SKILLS.has(s)) warnings.push(`Optional/archive rule skill not installed: ${s}`);
+        else errors.push(`Rule references missing skill: ${s}`);
+      }
+    }
+  }
   console.log(`skill-router audit: ${names.size} library skills (${totalDocs.length} total across all providers), ${errors.length} errors, ${warnings.length} warnings`);
-  if (warnings.length) console.log(`Warnings (>500B frontmatter): ${warnings.length} (e.g. ${warnings.slice(0, 5).join('; ')})`);
+  if (warnings.length) console.log(`Warnings: ${warnings.length} (e.g. ${warnings.slice(0, 5).join('; ')})`);
   if (errors.length) {
     for (const err of errors) console.error('ERROR:', err);
     process.exit(1);
@@ -1024,7 +1154,13 @@ function test() {
   const docs = buildIndex(SKILLS, false);
   assert.ok(docs.length >= 200, `expected >=200 skills, got ${docs.length}`);
   const names = new Set(docs.map((d) => d.name));
-  for (const [, skills] of WEIGHTED_RULES) for (const s of skills) assert.ok(names.has(s), `rule names missing skill: ${s}`);
+  for (const [, skills] of WEIGHTED_RULES) {
+    for (const s of skills) {
+      if (!names.has(s) && !OPTIONAL_RULE_SKILLS.has(s)) {
+        assert.ok(names.has(s), `rule names missing skill: ${s}`);
+      }
+    }
+  }
   for (const d of docs) assert.ok(d.terms.length >= 3, `no description parsed: ${d.name}`);
 
   assert.deepStrictEqual(
@@ -1049,7 +1185,8 @@ function test() {
     'move this helper into utils', 'check git status', 'fix typo in database comment',
     'fix this typescript error',
   ]) none(p);
-  none('/caveman build the frontend');
+  has('/caveman build the frontend', 'caveman');
+  none('/unknown-command build the frontend');
 
   // 27 stress-test edge cases (negations, code/stack-trace/URL stripping, conceptual questions, symptoms)
   none('do not write tests yet, just fix the typo');
@@ -1156,9 +1293,9 @@ function test() {
     has('use tdd here', 'tdd', h);
   }
   has('use report-to-pdf for this output', 'report-to-pdf', 'antigravity');
-  has('use brainstorming skill for this feature', 'brainstorming', 'codex');
-  has('use docx for this document', 'docx', 'claude');
-  has('apply egm-review to this plan', 'egm-review', 'opencode');
+  if (names.has('brainstorming')) has('use brainstorming skill for this feature', 'brainstorming', 'codex');
+  if (names.has('docx')) has('use docx for this document', 'docx', 'claude');
+  if (names.has('egm-review')) has('apply egm-review to this plan', 'egm-review', 'opencode');
 
   // Workspace context tie-breaker: boosts matching repo skills when prompt already scores, never from 0
   const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'router-repo-test-'));
@@ -1199,7 +1336,7 @@ function test() {
   // Explicit-mention positive forms for generic & distinctive single-word skills + MAX bypass
   has('use /index', 'index');
   has('use $research', 'research');
-  has('use @docs for this', 'docs');
+  has('use @index for this', 'index');
   has('use the qa skill for this', 'qa');
   has('use caveman for this reply', 'caveman');
   assert.deepStrictEqual(
@@ -1240,6 +1377,45 @@ function test() {
 
   // MAX cap when two strong non-conflicting rules match
   assert.strictEqual(r('stripe frontend with animation and refactor and debug').length, MAX);
+
+  // Archive & new active skill routing when installed in the current home
+  if (names.has('ast-grep')) {
+    has('use ast-grep here', 'ast-grep');
+    has('use /ast-grep', 'ast-grep');
+    has('find every call using ast-grep structural search', 'ast-grep');
+  }
+  if (names.has('code-review-graph')) {
+    has('use code-review-graph here', 'code-review-graph');
+    has('query callers_of and importers_of with code-review-graph', 'code-review-graph');
+  }
+  if (names.has('fastmcp')) {
+    has('use fastmcp here', 'fastmcp');
+    has('build a python mcp server with @mcp.tool', 'fastmcp');
+  }
+  if (names.has('gsd-debug')) {
+    has('use /gsd-debug', 'gsd-debug');
+    has('use $gsd-debug', 'gsd-debug');
+    has('use gsd-debug', 'gsd-debug');
+    has('use /debug', 'gsd-debug');
+    has('use $debug', 'gsd-debug');
+    has('use debug skill', 'gsd-debug');
+    assert.ok(!r('use debug logging to print the variable').includes('gsd-debug'));
+  }
+  if (names.has('windows-powershell-engineering')) {
+    has('write a powershell script with pester tests and check $LASTEXITCODE', 'windows-powershell-engineering');
+  }
+  if (names.has('mcp-server-engineering')) {
+    has('build an mcp server with stdio and streamable http transport', 'mcp-server-engineering');
+  }
+  if (names.has('terraform-cloud-iac')) {
+    assert.deepStrictEqual(r('configure terraform cloud remote state locking and aws vpc module'), ['terraform-cloud-iac']);
+  }
+  if (names.has('agent-evals-harness')) {
+    has('build an agent evals harness with golden dataset and llm-as-judge', 'agent-evals-harness');
+  }
+  if (names.has('git-worktrees-stacked-prs')) {
+    has('set up git worktrees and stacked prs with rebase --update-refs', 'git-worktrees-stacked-prs');
+  }
 
   console.log(`skill-router: ok (${docs.length} skills indexed)`);
 }
@@ -1327,8 +1503,8 @@ function main() {
   }
 
   const sessionHost = agent ? `${opts.host}:${agent}` : opts.host;
-  let picked = route(prompt, docs, opts.host, cwd);
-  picked = dedupeForSession(picked, sessionHost, sessionId);
+  const res = scorePrompt(prompt, docs, opts.host, cwd);
+  const picked = dedupeForSession(res.picked, sessionHost, sessionId);
 
   if (opts.json) {
     const paths = picked.map((n) => skillPath(n, docs));
@@ -1337,7 +1513,6 @@ function main() {
   }
 
   if (opts.query) {
-    const res = scorePrompt(prompt, docs, opts.host, cwd);
     const byName = new Map(res.candidates.map((c) => [c.name, c]));
     for (const n of picked) {
       const c = byName.get(n);

@@ -3,7 +3,7 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "node {{HOME}}/.agents/scripts/skill-router.js --antigravity",
+        "command": "node \"{{HOME}}/.agents/scripts/skill-router.js\" --antigravity",
         "timeout": 5
       }
     ]
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node {{HOME}}/.agents/scripts/rtk-antigravity-hook.js",
+            "command": "node \"{{HOME}}/.agents/scripts/rtk-antigravity-hook.js\"",
             "timeout": 5
           }
         ]

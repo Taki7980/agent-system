@@ -4,10 +4,21 @@ import type { Plugin } from "@opencode-ai/plugin";
 // Skips multi-line/piped/chained commands and POSIX tools (ls/grep/wc/tree/cat) that fail in Windows PowerShell.
 const SKIP_BINS = new Set(["ls", "grep", "wc", "tree", "cat", "find", "head", "tail", "dir", "rtk"]);
 
-export const RtkOpenCodePlugin: Plugin = async ({ $ }) => {
+async function runProbe(cmd: Promise<unknown>): Promise<boolean> {
   try {
-    await $`which rtk`.quiet();
+    const res = (await cmd) as { exitCode?: number } | undefined;
+    return !(res && typeof res.exitCode === "number" && res.exitCode !== 0);
   } catch {
+    return false;
+  }
+}
+
+export const RtkOpenCodePlugin: Plugin = async ({ $ }) => {
+  const probe = process.platform === "win32"
+    ? $`where.exe rtk`.quiet()
+    : $`which rtk`.quiet();
+  const hasRtk = (await runProbe(probe)) || (await runProbe($`rtk --version`.quiet()));
+  if (!hasRtk) {
     console.warn("[rtk] rtk binary not found in PATH - plugin disabled");
     return {};
   }

@@ -33,8 +33,11 @@ function parseArgs(argv) {
     else if (arg === '--with-tray') opts.withTray = true;
     else if (arg.startsWith('--tools=')) {
       const val = arg.slice('--tools='.length).trim();
-      if (val !== 'all') {
+      if (val.toLowerCase() !== 'all') {
         opts.tools = new Set(val.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
+        if (opts.tools.size === 0) {
+          throw new Error(`Empty --tools value. Valid: ${ALL_TOOLS.join(', ')}, all`);
+        }
         for (const t of opts.tools) {
           if (!ALL_TOOLS.includes(t)) {
             throw new Error(`Unknown tool "${t}" in --tools. Valid: ${ALL_TOOLS.join(', ')}`);
@@ -44,7 +47,7 @@ function parseArgs(argv) {
     } else if (arg === '--help' || arg === '-h') {
       console.log(`Usage: node install.mjs [options]
   --dry-run         Log planned changes without writing files
-  --skip-archive    Skip copying the 331 archived Hermes skills
+  --skip-archive    Skip copying the 334 archived Hermes skills
   --skip-skills     Skip copying skills (rules, router, hooks, profiles, configs only)
   --tools=...       Comma-separated subset of: ${ALL_TOOLS.join(',')} (default: all)
   --force-configs   Overwrite existing tool configs instead of merging (backups saved)
@@ -405,13 +408,20 @@ function mergeCodexToml(existingText, templateText) {
   const tailText = firstHeaderIdx >= 0 ? out.slice(firstHeaderIdx) : '';
   const missingTop = [];
   for (const tl of topLines) {
-    const key = tl.split('=')[0].trim();
+    const key = tl.split('=')[0].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (!new RegExp(`^${key}\\s*=`, 'm').test(headText)) {
       missingTop.push(tl);
     }
   }
   if (missingTop.length) {
-    out = headText.trimEnd() + '\n' + missingTop.join('\n') + '\n\n' + tailText;
+    const cleanHead = headText.trimEnd();
+    out = (cleanHead ? cleanHead + '\n' : '') + missingTop.join('\n') + '\n\n' + tailText;
+  }
+
+  const existingHeaders = new Set();
+  for (const line of out.split(/\r?\n/)) {
+    const m = line.match(/^(\[\[?[^\]]+\]?\])\s*(?:#.*)?$/);
+    if (m) existingHeaders.add(m[1].replace(/"/g, '').trim());
   }
 
   for (const b of blocks) {
@@ -424,13 +434,35 @@ function mergeCodexToml(existingText, templateText) {
       }
       out += '\n' + text + '\n';
     } else {
-      const escaped = b.header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (!new RegExp(`^${escaped}\\s*$`, 'm').test(out)) {
+      const norm = b.header.replace(/"/g, '').trim();
+      if (!existingHeaders.has(norm)) {
+        existingHeaders.add(norm);
         out += '\n' + text + '\n';
       }
     }
   }
   return out.replace(/\n{3,}/g, '\n\n');
+}
+
+function filterCodexTomlMcp(tomlText, omittedSections) {
+  if (!omittedSections.size) return tomlText;
+  const nl = tomlText.includes('\r\n') ? '\r\n' : '\n';
+  const lines = tomlText.split(/\r?\n/);
+  const out = [];
+  let skipping = false;
+  for (const line of lines) {
+    const sec = line.match(/^\[([^\]]+)\]\s*(?:#.*)?$/);
+    if (sec) {
+      skipping = omittedSections.has(sec[1].replace(/"/g, '').trim());
+    }
+    if (!skipping) out.push(line);
+  }
+  return out.join(nl).replace(/(\r?\n){3,}/g, nl + nl).trimEnd() + nl;
+}
+
+function parseJsonc(text) {
+  const stripped = text.replace(/("(?:\\.|[^"\\])*")|\/\/.*$|\/\*[\s\S]*?\*\//gm, (m, str) => str || '');
+  return JSON.parse(stripped);
 }
 
 function stripCodexManagedSkills(tomlText) {
@@ -565,15 +597,14 @@ function main() {
   let activeFilesCopied = 0;
   let archiveFilesCopied = 0;
   if (!opts.skipSkills) {
-    activeFilesCopied = copyDirAdditive(path.join(REPO_ROOT, 'skills'), path.join(agentsDir, 'skills'), { dryRun: opts.dryRun });
+    activeFilesCopied = copyDirAdditive(path.join(REPO_ROOT, 'skills'), path.join(agentsDir, 'skills'), { dryRun: opts.dryRun, backup: true });
     if (!opts.skipArchive) {
-      archiveFilesCopied = copyDirAdditive(path.join(REPO_ROOT, 'skills-archive', 'hermes'), path.join(agentsDir, 'skills-archive', 'hermes'), { dryRun: opts.dryRun });
+      archiveFilesCopied = copyDirAdditive(path.join(REPO_ROOT, 'skills-archive', 'hermes'), path.join(agentsDir, 'skills-archive', 'hermes'), { dryRun: opts.dryRun, backup: true });
     }
   }
 
   // 3. Router v5, Claude Shim, Hooks, Memory, Scripts, Profiles, Shared-context dir
   copyFileSafe(path.join(REPO_ROOT, 'router', 'skill-router.js'), path.join(agentsDir, 'scripts', 'skill-router.js'), { dryRun: opts.dryRun });
-  copyFileSafe(path.join(REPO_ROOT, 'hooks', 'claude', 'skill-router.js'), path.join(HOME_DIR, '.claude', 'hooks', 'skill-router.js'), { dryRun: opts.dryRun });
 
   if (opts.tools.has('claude')) {
     for (const f of fs.readdirSync(path.join(REPO_ROOT, 'hooks', 'claude'))) {
@@ -696,6 +727,13 @@ function main() {
     let mergedCodexHooks = codexHooksTmpl;
     if (!opts.forceConfigs && fs.existsSync(codexHooksPath)) {
       const existing = readJsonSafe(codexHooksPath);
+      for (const group of existing.hooks?.UserPromptSubmit || []) {
+        for (const hook of group.hooks || []) {
+          if (hook.command === `node "${HOME_FWD}/.claude/hooks/skill-router.js"`) {
+            hook.command = codexHooksTmpl.hooks.UserPromptSubmit[0].hooks[0].command;
+          }
+        }
+      }
       mergedCodexHooks = { ...existing, hooks: {} };
       const hookEvents = new Set([...Object.keys(existing.hooks || {}), ...Object.keys(codexHooksTmpl.hooks || {})]);
       for (const ev of hookEvents) {
@@ -704,7 +742,17 @@ function main() {
     }
     writeTextFile(codexHooksPath, JSON.stringify(mergedCodexHooks, null, 2) + '\n', { dryRun: opts.dryRun });
 
-    const codexTomlTmpl = expandTemplate(fs.readFileSync(path.join(REPO_ROOT, 'configs', 'codex', 'config.toml'), 'utf8'), vars);
+    const rawCodexTomlTmpl = expandTemplate(fs.readFileSync(path.join(REPO_ROOT, 'configs', 'codex', 'config.toml'), 'utf8'), vars);
+    const omittedCodexMcp = new Set();
+    if (!hasAiWorkflow && !opts.forceConfigs) {
+      omittedCodexMcp.add('mcp_servers.shared-context');
+      warnings.push('ai-workflow binary not found: skipped registering shared-context MCP in ~/.codex/config.toml (install Taki7980/Ai-workflow-V3 then re-run).');
+    }
+    if (!hasCodegraph && !opts.forceConfigs) {
+      omittedCodexMcp.add('mcp_servers.codegraph');
+      warnings.push('codegraph binary not found: skipped registering codegraph MCP in ~/.codex/config.toml (install via `npm i -g @colbymchenry/codegraph` then re-run).');
+    }
+    const codexTomlTmpl = filterCodexTomlMcp(rawCodexTomlTmpl, omittedCodexMcp);
     const codexTomlPath = path.join(HOME_DIR, '.codex', 'config.toml');
     let finalToml = !opts.forceConfigs && fs.existsSync(codexTomlPath)
       ? mergeCodexToml(fs.readFileSync(codexTomlPath, 'utf8'), codexTomlTmpl)
@@ -719,7 +767,22 @@ function main() {
     if (!fs.existsSync(pkgDst) || opts.forceConfigs) {
       copyFileSafe(path.join(REPO_ROOT, 'configs', 'opencode', 'package.json'), pkgDst, { dryRun: opts.dryRun });
     }
-    const ocConfContent = expandTemplate(fs.readFileSync(path.join(REPO_ROOT, 'configs', 'opencode', 'opencode.jsonc'), 'utf8'), vars);
+    let ocConfContent = expandTemplate(fs.readFileSync(path.join(REPO_ROOT, 'configs', 'opencode', 'opencode.jsonc'), 'utf8'), vars);
+    if (!opts.forceConfigs && (!hasAiWorkflow || !hasCodegraph)) {
+      const ocObj = parseJsonc(ocConfContent);
+      if (!hasAiWorkflow) {
+        if (ocObj.mcp) delete ocObj.mcp['shared-context'];
+        warnings.push('ai-workflow binary not found: skipped registering shared-context MCP in ~/.config/opencode/opencode.jsonc (install Taki7980/Ai-workflow-V3 then re-run).');
+      }
+      if (!hasCodegraph) {
+        if (ocObj.mcp) delete ocObj.mcp.codegraph;
+        warnings.push('codegraph binary not found: skipped registering codegraph MCP in ~/.config/opencode/opencode.jsonc (install via `npm i -g @colbymchenry/codegraph` then re-run).');
+      }
+      if (ocObj.mcp && Object.keys(ocObj.mcp).length === 0) {
+        delete ocObj.mcp;
+      }
+      ocConfContent = JSON.stringify(ocObj, null, 2) + '\n';
+    }
     const ocConfDst = path.join(ocDir, 'opencode.jsonc');
     if (!fs.existsSync(ocConfDst) || opts.forceConfigs) {
       writeTextFile(ocConfDst, ocConfContent, { dryRun: opts.dryRun });

@@ -270,20 +270,9 @@ curl -s "$URL/api/tags" -H "Authorization: Bearer $TOKEN" | head
 
 `co` enables CORS so a browser caller can hit the endpoint. Drop `co` for backend-only callers. For an OpenAI-compatible vLLM/llama.cpp endpoint, callers use base URL `$URL/v1` with `Authorization: Bearer $TOKEN` — but note Pinggy strips/replaces nothing in the body, so the model server itself sees Pinggy's token; the local server should be configured to ignore auth (it's already on `127.0.0.1`) and let Pinggy do the gating.
 
-### Recipe 4 — Share a dev server with a one-shot password
+### Private dev servers
 
-The fastest "let a teammate poke at my running app" pattern. Random password, prints once, dies when you Ctrl-C.
-
-```bash
-PASS=$(openssl rand -base64 12 | tr -d '+/=' | head -c 12)
-echo "Dev server password: $PASS"
-ssh -p 443 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-    -o ServerAliveInterval=30 \
-    -R0:localhost:3000 "b:dev:$PASS+co+x:https+free@a.pinggy.io"
-# URL prints to the terminal. Share URL + password. Ctrl-C to tear down.
-```
-
-`b:dev:$PASS` gates the URL with HTTP Basic auth. `x:https` forces TLS. `co` adds CORS for SPA frontends.
+Use an authenticated application or access gateway. Keep passwords out of SSH arguments, logs and chat. Only share a tunnel after confirming the audience and access controls.
 
 ## Verification
 

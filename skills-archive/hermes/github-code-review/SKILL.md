@@ -27,13 +27,7 @@ if command -v gh &>/dev/null && gh auth status &>/dev/null; then
   AUTH="gh"
 else
   AUTH="git"
-  if [ -z "$GITHUB_TOKEN" ]; then
-    if _hermes_env="${HERMES_HOME:-$HOME/.hermes}/.env"; [ -f "$_hermes_env" ] && grep -q "^GITHUB_TOKEN=" "$_hermes_env"; then
-      GITHUB_TOKEN=$(grep "^GITHUB_TOKEN=" "$_hermes_env" | head -1 | cut -d= -f2 | tr -d '\n\r')
-    elif grep -q "github.com" ~/.git-credentials 2>/dev/null; then
-      GITHUB_TOKEN=$(uv run python "${HERMES_HOME:-$HOME/.hermes}/skills/github/github-auth/scripts/git-credential-token.py")
-    fi
-  fi
+  # For API access, inject GITHUB_TOKEN through a secret manager. Never print it.
 fi
 
 REMOTE_URL=$(git remote get-url origin)
@@ -142,7 +136,7 @@ PR_NUMBER=123
 
 # Get PR details
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER \
   | python -c "
 import sys, json
@@ -155,7 +149,7 @@ print(f\"Body:\n{pr['body']}\")"
 
 # List changed files
 curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER/files \
   | python -c "
 import sys, json
@@ -196,7 +190,7 @@ gh pr comment 123 --body "Overall looks good, a few suggestions below."
 
 ```bash
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/issues/$PR_NUMBER/comments \
   -d '{"body": "Overall looks good, a few suggestions below."}'
 ```
@@ -222,12 +216,12 @@ gh api repos/$OWNER/$REPO/pulls/123/comments \
 ```bash
 # Get the head commit SHA
 HEAD_SHA=$(curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER \
   | python -c "import sys,json; print(json.load(sys.stdin)['head']['sha'])")
 
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER/comments \
   -d "{
     \"body\": \"This could be simplified with a list comprehension.\",
@@ -252,12 +246,12 @@ gh pr review 123 --comment --body "Some suggestions, nothing blocking."
 
 ```bash
 HEAD_SHA=$(curl -s \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER \
   | python -c "import sys,json; print(json.load(sys.stdin)['head']['sha'])")
 
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER/reviews \
   -d "{
     \"commit_id\": \"$HEAD_SHA\",
@@ -355,11 +349,11 @@ gh pr checks 123
 PR_NUMBER=123
 
 # PR details (title, author, description, branch)
-curl -s -H "Authorization: token $GITHUB_TOKEN" \
+curl -s -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/pulls/$PR_NUMBER
 
 # Changed files with line counts
-curl -s -H "Authorization: token $GITHUB_TOKEN" \
+curl -s -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/pulls/$PR_NUMBER/files
 ```
 
@@ -417,13 +411,13 @@ gh pr review $PR_NUMBER --request-changes --body "Found a few issues — see inl
 
 **With curl — atomic review with multiple inline comments:**
 ```bash
-HEAD_SHA=$(curl -s -H "Authorization: token $GITHUB_TOKEN" \
+HEAD_SHA=$(curl -s -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/pulls/$PR_NUMBER \
   | python -c "import sys,json; print(json.load(sys.stdin)['head']['sha'])")
 
 # Build the review JSON — event is APPROVE, REQUEST_CHANGES, or COMMENT
 curl -s -X POST \
-  -H "Authorization: token $GITHUB_TOKEN" \
+  -H @<(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN") \
   https://api.github.com/repos/$GH_OWNER/$GH_REPO/pulls/$PR_NUMBER/reviews \
   -d "{
     \"commit_id\": \"$HEAD_SHA\",
