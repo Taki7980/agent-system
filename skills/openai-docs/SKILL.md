@@ -1,6 +1,6 @@
 ---
 name: "openai-docs"
-description: "Use for Codex models/pricing, scheduled tasks, skills, settings, setup, troubleshooting, customization, automations, and self-knowledge—including 'you,' 'your,' 'this app,' or 'this coding agent' when they refer to Codex—and for OpenAI APIs/products and ChatGPT Work. Also use for model choice/migration, prompting, SDKs, Responses, Realtime, agents, evals, and Chat/Work/Codex comparisons. Do not use for generic app/software tasks that merely mention Codex."
+description: "Consult official OpenAI docs for Codex setup, settings, skills, automation, pricing, troubleshooting, models, APIs, SDKs, Responses, Realtime, agents, evals and product comparisons. Skip generic coding tasks that merely mention Codex."
 metadata:
   short-description: "Codex models/pricing, scheduled tasks, skills, settings, setup, troubleshooting, and self-knowledge; OpenAI APIs and ChatGPT Work. 'You'/'this app' means Codex only."
 ---

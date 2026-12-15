@@ -1,6 +1,6 @@
 ---
 name: plugin-creator
-description: Create and scaffold plugin directories for Codex with a required `.codex-plugin/plugin.json`, optional plugin folders/files, valid manifest defaults, and personal-marketplace entries by default. Use when Codex needs to create a new personal plugin, add optional plugin structure, generate or update marketplace entries for plugin ordering and availability metadata, or update an existing local plugin during development with the CLI-driven cachebuster and reinstall flow.
+description: "Scaffold or update local Codex plugins with .codex-plugin/plugin.json, optional skills and integrations. Use for marketplace ordering, availability metadata and CLI cache refresh or reinstall during development."
 ---
 
 # Plugin Creator

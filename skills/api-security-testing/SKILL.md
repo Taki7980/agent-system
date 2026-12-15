@@ -1,6 +1,6 @@
 ---
 name: api-security-testing
-description: Security-test a REST, GraphQL, or gRPC API with Strix — autonomous agents that enumerate endpoints from an OpenAPI/GraphQL schema (or by crawling), then actually exploit the API-specific vulnerability classes in the OWASP API Security Top 10 (2023) — broken object-level authorization (BOLA/IDOR), broken object property level authorization (excessive data exposure and mass assignment), broken function-level authorization, unrestricted resource consumption, SSRF, injection, and auth/token flaws. Every finding comes with a working proof-of-concept request. Use when the user asks to pentest, security-test, audit, or find vulnerabilities in an API, endpoint, or backend service.
+description: "Review REST, GraphQL or gRPC API security with Strix. Use for authorized endpoint and backend audits, including authentication, authorization, input validation and OpenAPI coverage."
 license: Apache-2.0
 metadata:
   author: usestrix

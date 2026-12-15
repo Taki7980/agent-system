@@ -1,6 +1,6 @@
 ---
 name: application-security-testing
-description: Application security testing (AppSec) across a whole product with Strix — decide which asset needs which test (source code, running web app, API, CI pipeline), run it, and turn the results into a ranked remediation plan. Autonomous agents exploit and prove each issue instead of emitting static-analysis alerts, so the plan is ordered by what is actually reachable. Use when the user asks for an application security review or audit, an appsec assessment, vulnerability scanning across their stack, a security review before a launch or a customer security questionnaire, or does not yet know which kind of security test they need.
+description: "Plan a product-wide application security review with Strix. Use to select appropriate tests across a stack, prepare for launch or answer a customer security questionnaire when the testing scope is unclear."
 license: Apache-2.0
 metadata:
   author: usestrix

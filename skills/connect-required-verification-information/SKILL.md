@@ -1,12 +1,6 @@
 ---
 name: connect-required-verification-information
-description: >-
-  Use this skill when the user asks what information a Stripe Connect connected
-  account must provide for verification, onboarding, KYC, or account
-  requirements; when they need to compare requirements between connected-account
-  setups; or when they ask which verification fields, documents, or business
-  details are required for a particular platform country, account country,
-  business type, dashboard, service agreement, or capability.
+description: "Identify Stripe Connect verification requirements for a connected account. Use for KYC, identity documents and business details by platform and account country, business type, Dashboard, service agreement and requested capabilities."
 
 ---
 

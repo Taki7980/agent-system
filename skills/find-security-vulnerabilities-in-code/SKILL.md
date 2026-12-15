@@ -1,6 +1,6 @@
 ---
 name: find-security-vulnerabilities-in-code
-description: Find security vulnerabilities in a codebase or repository with Strix — a white-box AI security review that reads your source, reasons about the actual data flow and authorization model, then exploits what it finds in a live sandbox so every reported issue has a working proof-of-concept instead of a noisy static-analysis alert. Covers injection, XSS, SSRF, broken access control and IDOR, insecure deserialization, secrets in code, unsafe dependencies, and business-logic flaws. Use when the user asks to security-scan, security-review, or audit their code, repo, or pull request for vulnerabilities.
+description: "Review source code, repositories or pull requests with Strix for security defects. Use for white-box reviews of access controls, input handling, data flows and business logic."
 license: Apache-2.0
 metadata:
   author: usestrix

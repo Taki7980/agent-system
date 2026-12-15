@@ -1,16 +1,6 @@
 ---
 name: stripe-best-practices
-description: >-
-  Guides Stripe integration decisions across API selection (Checkout Sessions vs
-  PaymentIntents), Connect platform setup (Accounts v2, controller properties),
-  billing/subscriptions, tax and registrations (Stripe Tax, automatic_tax,
-  product tax codes), Treasury financial accounts, integration options
-  (Checkout, Payment Element), migrating from deprecated Stripe APIs, and
-  security best practices (API key management, restricted keys, webhooks,
-  OAuth). Use when building, modifying, or reviewing any Stripe integration,
-  including accepting payments, building marketplaces, integrating Stripe,
-  processing payments, setting up subscriptions, collecting sales tax, VAT, or
-  GST, creating connected accounts, or implementing secure key handling.
+description: "Choose Stripe integration patterns for Checkout Sessions, PaymentIntents, Connect, subscriptions and billing. Use for payment processing, connected accounts, sales tax, VAT, GST and secure key handling."
 
 ---
 
