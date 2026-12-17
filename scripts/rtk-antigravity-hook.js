@@ -26,13 +26,27 @@ function main() {
   }
 
   const cmd = String(input?.toolCall?.args?.CommandLine || '').trim();
-  // Profiles use this narrow mode to preserve branch, rebase and conflict details.
+  // Profiles use this narrow lossless mode: suppress only non-semantic banners/advice/progress
+  // spam while preserving branch, rebase, conflict, diff, machine-readable, and error output.
   if (process.argv.includes('--status-only')) {
-    if (cmd !== 'git status') return allow();
-    process.stdout.write(JSON.stringify({
-      decision: 'allow', overwrite: { CommandLine: 'git -c advice.statusHints=false status' },
-    }));
-    return;
+    const overwrite = (CommandLine) => process.stdout.write(JSON.stringify({ decision: 'allow', overwrite: { CommandLine } }));
+    if (!cmd || /[;|&><`\r\n]|\$\(/.test(cmd)) return allow();
+    if (cmd === 'git status') {
+      return overwrite('git -c advice.statusHints=false status');
+    }
+    if (/^git\s+-C\s+(?:"[^"]+"|'[^']+'|\S+)\s+status$/i.test(cmd)) {
+      return overwrite(cmd.replace(/^git\s+/i, 'git -c advice.statusHints=false '));
+    }
+    if (/^npm\s+(?:install|i|ci)(?:\s|$)/i.test(cmd) && !/\s(?:--(?:no-)?fund|--(?:no-)?audit|--json|--silent|-s|--loglevel(?:=|\s)|-h|--help)\b/i.test(cmd)) {
+      return overwrite(cmd + ' --no-fund --no-audit');
+    }
+    if (/^(?:pip3?|python3?\s+-m\s+pip)\s+install(?:\s|$)/i.test(cmd) && !/\s(?:--disable-pip-version-check|--progress-bar(?:=|\s)|-q|--quiet|-h|--help)\b/i.test(cmd)) {
+      return overwrite(cmd + ' --disable-pip-version-check --progress-bar=off');
+    }
+    if (/^(?:pytest|python3?\s+-m\s+pytest)(?:\s|$)/i.test(cmd) && !/\s(?:--no-header|-q|--quiet|--version|-V|-h|--help)\b/i.test(cmd)) {
+      return overwrite(cmd + ' --no-header');
+    }
+    return allow();
   }
   if (!cmd || /[;|&><`\r\n]|\$\(/.test(cmd)) {
     allow();

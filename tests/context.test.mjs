@@ -99,11 +99,18 @@ test('bounded pages reconstruct UTF-8, CRLF and literal cursor lines exactly', (
   } finally { iso.cleanup(); }
 });
 
-test('profile hook changes only bare git status', () => {
+test('profile hook applies only lossless noise-suppression rewrites', () => {
   const check = CommandLine => JSON.parse(run('rtk-antigravity-hook.js', '--status-only',
     JSON.stringify({toolCall:{args:{CommandLine}}})));
   assert.equal(check('git status').overwrite.CommandLine, 'git -c advice.statusHints=false status');
-  for (const cmd of ['git push', 'git status --porcelain', 'git status | more', 'git diff', 'rtk git status']) {
+  assert.equal(check('git -C agent-system status').overwrite.CommandLine, 'git -c advice.statusHints=false -C agent-system status');
+  assert.equal(check('npm ci').overwrite.CommandLine, 'npm ci --no-fund --no-audit');
+  assert.equal(check('pip install requests').overwrite.CommandLine, 'pip install requests --disable-pip-version-check --progress-bar=off');
+  assert.equal(check('pytest tests/').overwrite.CommandLine, 'pytest tests/ --no-header');
+  for (const cmd of [
+    'git push', 'git status --porcelain', 'git status | more', 'git diff', 'rtk git status',
+    'npm install --json', 'npm audit', 'pip install -q requests', 'pytest -q',
+  ]) {
     assert.deepEqual(check(cmd), {decision:'allow'});
   }
 });

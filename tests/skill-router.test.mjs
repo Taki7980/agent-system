@@ -361,3 +361,13 @@ test('no-tool instructions suppress automatic hints but keep explicit requests',
   assert.ok(query('Benchmark this API').skills.includes('performance-engineering'));
   assert.ok(query('No tools. Use /ast-grep').skills.includes('ast-grep'));
 });
+
+test('T3 wrapper tags do not leak boilerplate into skill routing', () => {
+  const wrapped = '<t3_code_instructions>\n## T3 Code devices\nUse device_open on a remote Mac. Another machine: t3_environment_links, orchestrator_capabilities.\n</t3_code_instructions>\n\n<user_request>\nWhat is kubernetes?\n</user_request><runtime_info>Running in T3 Code.</runtime_info>';
+  const out = runRouterJson(routerPath, wrapped, { env: iso.env, host: 'antigravity' });
+  assert.deepEqual(out.skills, [], `T3 wrapper leaked skills: ${JSON.stringify(out)}`);
+
+  const wrappedExplicit = '<t3_code_instructions>\nUse device_open on a remote Mac.\n</t3_code_instructions>\n\n<user_request>\nuse /ast-grep\n</user_request><runtime_info>Running in T3 Code.</runtime_info>';
+  const outExplicit = runRouterJson(routerPath, wrappedExplicit, { env: iso.env, host: 'antigravity' });
+  assert.deepEqual(outExplicit.skills, ['ast-grep']);
+});

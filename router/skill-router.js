@@ -910,7 +910,24 @@ const T3_HANDOFF = /^Context handoff \([^)\r\n]+\):\s*Provider context handoff\.
 const T3_REPLAY = /^(?:\[Historical user; user_message; thread=|Delegated task node:delegated-task:\S+ (?:in child thread thread:delegated-task:\S+ )?(?:\([^\r\n]*\) )?\[(?:completed|failed|cancelled|canceled)\]:)/;
 
 function unwrapT3Prompt(prompt) {
-  const trimmed = String(prompt || '').trimStart();
+  let text = String(prompt || '').trimStart();
+  if (!text) return '';
+  // Strip T3 Code harness instruction/runtime wrappers so boilerplate never triggers skill hints.
+  if (text.includes('<t3_code_instructions>') || text.includes('<user_request>')) {
+    const reqRe = /<user_request>([\s\S]*?)<\/user_request>/g;
+    let lastReq = null;
+    let rm;
+    while ((rm = reqRe.exec(text)) !== null) lastReq = rm[1];
+    if (lastReq !== null) {
+      text = lastReq.trim();
+    } else {
+      text = text
+        .replace(/<t3_code_instructions>[\s\S]*?<\/t3_code_instructions>/g, '')
+        .replace(/<runtime_info>[\s\S]*?<\/runtime_info>/g, '')
+        .trim();
+    }
+  }
+  const trimmed = text.trimStart();
   if (!trimmed || T3_REPLAY.test(trimmed)) return '';
   if (T3_HANDOFF.test(trimmed)) {
     const marker = /\r?\nUser message:\r?\n/g;
@@ -919,7 +936,7 @@ function unwrapT3Prompt(prompt) {
     while ((m = marker.exec(trimmed)) !== null) lastEnd = m.index + m[0].length;
     return lastEnd >= 0 ? trimmed.slice(lastEnd).trim() : '';
   }
-  return prompt;
+  return text;
 }
 
 function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
@@ -1530,6 +1547,10 @@ function main() {
 
   if (opts.antigravity) {
     const input = stdinInput || readStdinJson();
+    if (Array.isArray(input)) {
+      process.stdout.write(JSON.stringify(input.map((item) => formatAntigravity(item, docs))));
+      return;
+    }
     process.stdout.write(JSON.stringify(formatAntigravity(input, docs)));
     return;
   }

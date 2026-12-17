@@ -84,40 +84,63 @@ export function syncAntigravity(home) {
   // Probe each file before replacing a directory with its still-needed entries.
   const deferred = new Set();
   const replacements = new Set();
-  function canRoute(file) {
-    const name = path.basename(path.dirname(file));
-    const header = fs.readFileSync(file, 'utf8').split(/\r?\n---(?:\r?\n|$)/, 1)[0];
-    if (/^disable-model-invocation:\s*true\b/im.test(header)) return false;
+  function probeRoutable(files) {
+    const routable = new Set();
+    const candidates = [];
+    for (const file of files) {
+      const header = fs.readFileSync(file, 'utf8').split(/\r?\n---(?:\r?\n|$)/, 1)[0];
+      if (/^disable-model-invocation:\s*true\b/im.test(header)) continue;
+      candidates.push({ file, name: path.basename(path.dirname(file)) });
+    }
+    if (!candidates.length) return routable;
+    const payload = candidates.map(({ name }) => ({ invocationNum: 1, lastUserInput: 'use /' + name }));
     const probe = spawnSync(process.execPath, [router, '--antigravity'], {
       cwd: home, env: { ...process.env, AGENT_SYSTEM_HOME: home }, encoding: 'utf8',
-      input: JSON.stringify({ invocationNum: 1, lastUserInput: 'use /' + name }), timeout: 30000,
+      input: JSON.stringify(payload), timeout: 60000,
     });
-    if (probe.status !== 0) return false;
-    const hint = JSON.parse(probe.stdout).injectSteps?.[0]?.systemMessage?.systemMessage;
-    const target = file.split(path.sep).join('/');
-    if (hint === 'If relevant: ' + target) return true;
-    if (typeof hint === 'string' && hint.startsWith('If relevant: ') && !hint.includes(', ')) {
-      const routedFile = hint.slice('If relevant: '.length).trim();
-      if (fs.existsSync(routedFile) && fs.readFileSync(routedFile, 'utf8') === fs.readFileSync(file, 'utf8')) {
-        return true;
+    if (probe.status !== 0) return routable;
+    let results;
+    try { results = JSON.parse(probe.stdout); } catch { return routable; }
+    if (!Array.isArray(results) || results.length !== candidates.length) return routable;
+    for (let i = 0; i < candidates.length; i++) {
+      const { file } = candidates[i];
+      const hint = results[i]?.injectSteps?.[0]?.systemMessage?.systemMessage;
+      const target = file.split(path.sep).join('/');
+      if (hint === 'If relevant: ' + target) {
+        routable.add(file);
+        continue;
+      }
+      if (typeof hint === 'string' && hint.startsWith('If relevant: ') && !hint.includes(', ')) {
+        const routedFile = hint.slice('If relevant: '.length).trim();
+        if (fs.existsSync(routedFile) && fs.readFileSync(routedFile, 'utf8') === fs.readFileSync(file, 'utf8')) {
+          routable.add(file);
+        }
       }
     }
-    return false;
+    return routable;
   }
   if (configs.length > 1) {
+    const dirEntries = [];
+    const singleFiles = [];
     for (const entry of extra) {
-      const location = entry.split(path.sep).join('/');
       if (path.basename(entry) === 'SKILL.md') {
-        if (canRoute(entry)) deferred.add(location);
+        singleFiles.push(entry);
         continue;
       }
       const children = fs.readdirSync(entry, { withFileTypes: true });
       if (children.some(e => e.isSymbolicLink() || e.name === 'SKILL.md')) continue;
       const files = children.filter(e => e.isDirectory()).map(e => path.join(entry, e.name, 'SKILL.md'));
       if (!files.length || !files.every(file => fs.existsSync(file))) continue;
-      const keep = files.filter(file => !canRoute(file));
+      dirEntries.push({ entry, files });
+    }
+    const routable = probeRoutable([...singleFiles, ...dirEntries.flatMap(d => d.files)]);
+    for (const entry of singleFiles) {
+      if (routable.has(entry)) deferred.add(entry.split(path.sep).join('/'));
+    }
+    for (const { entry, files } of dirEntries) {
+      const keep = files.filter(file => !routable.has(file));
       if (keep.length === files.length) continue;
-      deferred.add(location);
+      deferred.add(entry.split(path.sep).join('/'));
       for (const file of keep) replacements.add(file.split(path.sep).join('/'));
     }
   }
@@ -230,7 +253,7 @@ export function syncAntigravity(home) {
   }
   const probe = spawnSync(process.execPath, [router, '--antigravity'], {
     env: { ...process.env, AGENT_SYSTEM_HOME: home }, encoding: 'utf8',
-    input: JSON.stringify({ invocationNum: 1, lastUserInput: '/ast-grep' }), timeout: 30000,
+    input: JSON.stringify({ invocationNum: 1, lastUserInput: '/ast-grep' }), timeout: 60000,
   });
   if (probe.status !== 0 || !probe.stdout.includes('/ast-grep/SKILL.md') ||
       !fs.existsSync(path.join(library, 'ast-grep', 'SKILL.md'))) {
