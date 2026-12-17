@@ -165,6 +165,34 @@ test('no unrelated skills leak into trivial or standard engineering prompts', ()
   }
 });
 
+test('multi-skill hints preserve every path with one shared root', () => {
+  for (const host of ['codex', 'claude', 'opencode', 'antigravity']) {
+    const out = runRouterJson(routerPath, 'use /modernize and /full-send and /council', { env: iso.env, host });
+    assert.equal(out.paths.length, 3);
+    const root = toForwardSlash(iso.homeDir) + '/.agents/skills/';
+    const prefix = 'If relevant under ' + root + ': ';
+    assert.ok(out.hint.startsWith(prefix));
+    assert.deepEqual(out.hint.slice(prefix.length).split(', ').map(file => root + file), out.paths);
+  }
+});
+
+test('T3 replay messages leave the first live skill hint available', () => {
+  for (const host of ['codex', 'antigravity', 'claude']) {
+    const opts = { env: iso.env, host, session: 'replay-test' };
+    for (const header of [
+      'Context handoff (full_thread_summary):\nProvider context handoff. Thread: abc',
+      '[Historical user; user_message; thread=abc; status=completed]',
+      'Delegated task node:delegated-task:a in child thread thread:delegated-task:b (Review) [completed]:',
+      'Delegated task node:delegated-task:a in child thread thread:delegated-task:b [failed]:',
+    ]) {
+      const result = runRouterJson(routerPath, header + '\nreview this PR and use /modernize', opts);
+      assert.deepEqual(result.skills, []);
+      assert.equal(result.hint, '');
+    }
+    assert.deepEqual(runRouterJson(routerPath, '/modernize', opts).skills, ['modernize']);
+  }
+});
+
 test('home cache isolation prevents cross-home skill cache and session leakage', () => {
   const sharedTmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-sys-shared-tmp-'));
   const sharedTmpDir = path.join(sharedTmpRoot, 'shared tmp');

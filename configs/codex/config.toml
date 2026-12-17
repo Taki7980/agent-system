@@ -3,7 +3,7 @@ project_doc_fallback_filenames = ["CLAUDE.md"]
 approvals_reviewer = "auto_review"
 
 [skills]
-max_context_tokens = 512
+max_context_tokens = 128
 
 [tui]
 status_line = ["model-with-reasoning", "context-used", "context-window-size", "used-tokens", "five-hour-limit", "weekly-limit", "git-branch"]
@@ -26,9 +26,11 @@ enabled = false
 enabled = false
 
 [mcp_servers.shared-context]
+omit_tools_from = ["direct"]
 command = "{{AI_WORKFLOW_BIN}}"
 args = ["--root", "{{HOME}}/.agents/shared-context", "mcp"]
 
 [mcp_servers.codegraph]
+omit_tools_from = ["direct"]
 command = "codegraph"
 args = ["serve", "--mcp"]

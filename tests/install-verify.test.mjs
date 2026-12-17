@@ -112,6 +112,7 @@ test('fresh default install + verify succeeds in isolated temp home with spaces'
       ),
       'Expected Claude UserPromptSubmit hook command to include spaced temp home path'
     );
+    assert.equal(claudeSettings.env.ENABLE_TOOL_SEARCH, 'auto:1');
     assertValidJsonNoPlaceholders(path.join(iso.homeDir, '.codex', 'hooks.json'));
     assertValidJsonNoPlaceholders(path.join(iso.homeDir, '.t3', 'userdata', 'settings.json'));
     assertValidJsonNoPlaceholders(path.join(iso.homeDir, '.t3', 'userdata', 'client-settings.json'));
@@ -194,7 +195,7 @@ test('repeat install preserves user config across tools without --force-configs'
 
     // 3. Customize ~/.codex/config.toml & ~/.codex/hooks.json
     const codexTomlPath = path.join(iso.homeDir, '.codex', 'config.toml');
-    assert.match(fs.readFileSync(codexTomlPath, 'utf8'), /\[skills\]\s+max_context_tokens = 512/);
+    assert.match(fs.readFileSync(codexTomlPath, 'utf8'), /\[skills\]\s+max_context_tokens = 128/);
     const customToml =
       'user_custom_flag = true\n\n' +
       fs.readFileSync(codexTomlPath, 'utf8') +

@@ -15,7 +15,7 @@ For the ten TStack slash commands on Windows, the previous router hints totaled 
   - `disableBundledSkills: true` stops built-in skill catalogs from loading.
   - `skillOverrides` marks all 591 library skills as `user-invocable-only` (`unhiddenLibSkills=0`), automatically kept in sync by `link-agents.ps1` / `link-agents.sh` and `install.mjs`, while linking all library skills (skipping only enabled native plugin & synced duplicates).
 - **Codex (`configs/codex/config.toml` + `link-agents`):**
-  - The installer sets `[skills] max_context_tokens = 512` for the automatic catalog when the template supplies the skills section. Existing user sections take precedence. A shortened listing can omit names. Use the router or the index for complete discovery.
+  - The installer sets `[skills] max_context_tokens = 128` for the automatic catalog when the template supplies the skills section. Existing user sections take precedence. A shortened listing can omit names. Use the router or the index for complete discovery.
   - `link-agents.ps1`, `link-agents.sh`, and `install.mjs` remove any legacy `# BEGIN MANAGED SKILLS` disabled block so all 591 library skills stay directly accessible in Codex & T3 Code, while the `UserPromptSubmit` hook routes the exact skill(s) per prompt.
 - **OpenCode (`hooks/opencode/skill-router.ts`):**
   - Rewrites `skill` tool description to point directly to `~/.agents/skills/<name>/SKILL.md` and injects matched skills per prompt via `chat.message`.
@@ -94,3 +94,18 @@ Instead of reading whole files or pasting web docs into context:
 - **Token & environment auditing (`scripts/token-audit.js`):**
   - `node ~/.agents/scripts/token-audit.js --env`: Audits `AGENTS.md` sync across Claude/Codex/OpenCode/Antigravity, raw frontmatter token savings, unhidden Claude/Codex skills, active plugins, and MCP servers.
   - `node ~/.agents/scripts/token-audit.js [days]`: Scans Claude Code transcripts for cache rewrites (idle expiry, compaction, mid-thread model/config changes) and top token-consuming tool results.
+
+## T3 usage and handoffs
+
+Run `node ~/.agents/scripts/usage.mjs` for the newest local T3 usage snapshot. The table separates uncached input, cache reads, cache creation and output. Never add overlapping snapshots. Missing providers have no observations for that range. Add `--first` to independently sample all available local Codex and Claude JSONL sessions and OpenCode SQLite sessions (Node with node:sqlite). Medians include the prompt and any restored history. Antigravity aggregate totals cannot establish startup cost. The script prints counts only and writes no transcripts.
+
+Use `node ~/.agents/scripts/context.mjs logs` on a repetitive human-readable log stream. It folds consecutive identical lines only when shorter, retaining counts and distinct errors. Keep the producer exit status separately and use raw output for machine parsing. Avoid duplicate filtering after RTK.
+
+For a single task, pipe ordered JSON lines to `node ~/.agents/scripts/context.mjs brief` for a fresh agent or compaction. Use `delta` for a continuing agent with the same baseline. Each patch replaces only supplied fields. Use null to explicitly clear a resolved item. Include only scoped facts and file references. Keep credentials, transcripts and unrelated project data out. The helper stores nothing, so supply the baseline again on a new invocation and forward only new changes to continuing agents.
+
+```jsonl
+{"goal":"Fix routing","scope":"router/","decisions":["Keep aliases"],"evidence":["tests/catalog.test.mjs"],"errors":["Alias missing"],"next":"Check index"}
+{"errors":null,"next":"Run regression tests"}
+```
+
+Keep stable shared rules before changing task data for [prefix caching](https://developers.openai.com/api/docs/guides/prompt-caching). Cache hits can reduce billing while still occupying context. [Claude tool search](https://code.claude.com/docs/en/mcp) uses a 1% threshold on compatible deployments. [Codex MCP configuration](https://learn.chatgpt.com/docs/config-file/config-reference) omits the two managed servers from direct listing while retaining deferred discovery and code mode. Existing TOML sections and OpenCode configs can take precedence. OpenCode enables automatic compaction and pruning in the [configuration schema](https://opencode.ai/config.json). T3 controls its own system instructions, native summaries, and tool surfaces. The portable helpers run when invoked, and do not intercept provider traffic.

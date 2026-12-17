@@ -901,8 +901,12 @@ function detectRepoBoosts(cwd) {
   return boosts;
 }
 
+// T3 replays these as separate messages. Routing them can consume a session's
+// first hint before the user actually asks for that skill.
+const T3_REPLAY = /^(?:Context handoff \(full_thread_summary\):\s*Provider context handoff\. Thread:|\[Historical user; user_message; thread=|Delegated task node:delegated-task:\S+ in child thread thread:delegated-task:\S+ (?:\([^\r\n]*\) )?\[(?:completed|failed|cancelled|canceled)\]:)/;
+
 function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
-  if (!prompt) {
+  if (!prompt || T3_REPLAY.test(prompt.trimStart())) {
     return { cleaned: '', pureQuestion: false, boosts: {}, picked: [], candidates: [] };
   }
   const { docMap, commands, autoDocs, bm25Meta } = getIndexMeta(docs);
@@ -1063,6 +1067,12 @@ function skillPath(name, docs) {
 
 function hint(picked, docs) {
   const paths = picked.map(name => skillPath(name, docs));
+  if (paths.length > 1) {
+    const root = path.posix.dirname(path.posix.dirname(paths[0])) + '/';
+    if (paths.every(file => file.startsWith(root))) {
+      return `If relevant under ${root}: ${paths.map(file => file.slice(root.length)).join(', ')}`;
+    }
+  }
   return `If relevant: ${paths.join(', ')}`;
 }
 

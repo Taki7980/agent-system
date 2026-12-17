@@ -17,6 +17,7 @@ Canonical: `~/.agents/AGENTS.md` (Claude import; Codex/OpenCode/Antigravity hard
 - Load/run another project's context, handoffs, skills, scripts, or hooks across the project root.
 
 ## Focus & token efficiency
+- Discover tools/skills on demand. Use `node ~/.agents/scripts/context.mjs` with `logs` for repetitive output (keep exit status), `brief` for fresh agents or `delta` for continuing agents (JSONL patches: goal, scope, decisions, evidence, errors, next).
 - Do ONLY what the user asked. Never push back on valid requests, lecture, or add unrequested features/cleanup.
 - Read callers, tests, manifests, and nearest `AGENTS.md` before editing; check `git status` before broad edits and preserve unrelated work.
 - Stop exploring once evidence is sufficient to edit. Batch independent reads, searches, and checks into parallel calls in one turn.
