@@ -1,7 +1,7 @@
 {
   "plugins": {
     "swarm": {
-      "enabled": true
+      "enabled": false
     },
     "dev-efficiency": {
       "enabled": true

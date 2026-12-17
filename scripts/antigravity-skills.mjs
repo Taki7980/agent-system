@@ -56,10 +56,19 @@ export function syncAntigravity(home) {
       if (dir.isDirectory()) configs.push(path.join(root, dir.name, 'config'));
     }
   }
+  const baseCfgFile = path.join(base, 'config.json');
+  const basePlugins = fs.existsSync(baseCfgFile) ? (read(baseCfgFile).plugins || {}) : {};
+  const egmDisabled = basePlugins.egm?.enabled === false;
+  const disabledDirs = new Set(egmDisabled ? [
+    path.join(base, 'plugins', 'egm', 'skills').split(path.sep).join('/'),
+    path.join(base, 'plugins', 'egm', 'openai', 'skills').split(path.sep).join('/'),
+  ] : []);
   const extra = [
     path.join(home, '.codex', 'skills', '.system'),
-    path.join(base, 'plugins', 'egm', 'skills'),
-    path.join(base, 'plugins', 'egm', 'openai', 'skills'),
+    ...(egmDisabled ? [] : [
+      path.join(base, 'plugins', 'egm', 'skills'),
+      path.join(base, 'plugins', 'egm', 'openai', 'skills'),
+    ]),
   ].filter(p => fs.existsSync(p));
   function collect(dir) {
     if (!fs.existsSync(dir)) return;
@@ -81,7 +90,7 @@ export function syncAntigravity(home) {
     if (/^disable-model-invocation:\s*true\b/im.test(header)) return false;
     const probe = spawnSync(process.execPath, [router, '--antigravity'], {
       cwd: home, env: { ...process.env, AGENT_SYSTEM_HOME: home }, encoding: 'utf8',
-      input: JSON.stringify({ invocationNum: 1, lastUserInput: 'use /' + name }), timeout: 5000,
+      input: JSON.stringify({ invocationNum: 1, lastUserInput: 'use /' + name }), timeout: 30000,
     });
     if (probe.status !== 0) return false;
     const hint = JSON.parse(probe.stdout).injectSteps?.[0]?.systemMessage?.systemMessage;
@@ -132,6 +141,16 @@ export function syncAntigravity(home) {
   for (const config of configs) {
     const dest = path.join(config, 'plugins', 'dev-efficiency');
     fs.mkdirSync(path.dirname(dest), { recursive: true });
+    if (config !== base && basePlugins.swarm?.enabled === false) {
+      const profCfgFile = path.join(config, 'config.json');
+      if (fs.existsSync(profCfgFile)) {
+        const profCfg = read(profCfgFile);
+        if (profCfg.plugins?.swarm?.enabled !== false) {
+          profCfg.plugins = { ...(profCfg.plugins || {}), swarm: { enabled: false } };
+          fs.writeFileSync(profCfgFile, JSON.stringify(profCfg, null, 2) + '\n');
+        }
+      }
+    }
     if (config !== base && fs.existsSync(plugin) && !fs.lstatSync(dest, { throwIfNoEntry: false })) {
       fs.symlinkSync(plugin, dest, process.platform === 'win32' ? 'junction' : 'dir');
     }
@@ -172,6 +191,7 @@ export function syncAntigravity(home) {
       catalog.entries = catalog.entries.filter(e => {
         if (Object.keys(e).length !== 1) return true;
         if (previous.includes(e.path)) return false;
+        if (disabledDirs.has(e.path)) return false;
         if (routed && (deferred.has(e.path) || compact.has(e.path))) return false;
         if (routed && compactedNames.has(path.basename(path.dirname(e.path)))) return false;
         return true;
@@ -210,7 +230,7 @@ export function syncAntigravity(home) {
   }
   const probe = spawnSync(process.execPath, [router, '--antigravity'], {
     env: { ...process.env, AGENT_SYSTEM_HOME: home }, encoding: 'utf8',
-    input: JSON.stringify({ invocationNum: 1, lastUserInput: '/ast-grep' }), timeout: 5000,
+    input: JSON.stringify({ invocationNum: 1, lastUserInput: '/ast-grep' }), timeout: 30000,
   });
   if (probe.status !== 0 || !probe.stdout.includes('/ast-grep/SKILL.md') ||
       !fs.existsSync(path.join(library, 'ast-grep', 'SKILL.md'))) {

@@ -1,7 +1,7 @@
 {
   "projectSettingsFolded": true,
   "providerDisplayNamesMigrated": true,
-  "enableAgentDeviceAccess": true,
+  "enableAgentDeviceAccess": false,
   "enableDeviceSupport": true,
   "deviceOnboardingCompleted": true,
   "githubStarPromptDismissed": true,

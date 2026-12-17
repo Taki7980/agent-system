@@ -759,8 +759,8 @@ function loadWorkspaceSkillDocs(resolved, useCache = true) {
   return wsDocs;
 }
 
-function buildIndex(dir = SKILLS, useCache = true, cwd = '') {
-  const globalDocs = buildGlobalSkillDocs(dir, useCache);
+function buildIndex(dir = SKILLS, useCache = true, cwd = '', prebuiltGlobalDocs = null) {
+  const globalDocs = prebuiltGlobalDocs || buildGlobalSkillDocs(dir, useCache);
   if (!cwd || typeof cwd !== 'string') return globalDocs;
   let resolved;
   try { resolved = path.resolve(cwd); } catch { return globalDocs; }
@@ -1402,7 +1402,7 @@ function test() {
     fs.mkdirSync(dupDir, { recursive: true });
     fs.writeFileSync(path.join(customDir, 'SKILL.md'), '---\nname: custom-ws-skill\ndescription: Custom workspace-only workflow for widget frobnication\n---\nBody\n');
     fs.writeFileSync(path.join(dupDir, 'SKILL.md'), '---\nname: api_design\ndescription: Workspace override for API design\n---\nBody\n');
-    const wsDocs = buildIndex(SKILLS, false, tmpWs);
+    const wsDocs = buildIndex(SKILLS, false, tmpWs, docs);
     assert.ok(wsDocs.some((d) => d.name === 'custom-ws-skill'), 'workspace skill should be indexed');
     const apiMatches = wsDocs.filter((d) => normSkillName(d.name) === 'api-design');
     assert.strictEqual(apiMatches.length, 1, 'near-identical api_design / api-design should dedupe to 1');
