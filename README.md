@@ -80,7 +80,7 @@ Per-tool config impact (applied only for tools included in `--tools`):
 | `codex` | `~/.codex/AGENTS.md` (hardlink), `~/.codex/hooks.json`, `~/.codex/config.toml` | Merges missing top-level keys and `[section]` blocks into `config.toml`; strips any legacy `# BEGIN MANAGED SKILLS` disabled block so skills remain usable; skips RTK hooks unless `rtk` is found (or `--force-rtk`) |
 | `opencode` | `~/.config/opencode/AGENTS.md` (hardlink), `~/.config/opencode/plugins/*`, `package.json`, `opencode.jsonc` | Preserves existing differing `opencode.jsonc` untouched and writes `opencode.agent-system.jsonc` sidecar instead (unless `--force-configs`); does **not** run `npm install` automatically |
 | `t3` | `~/.t3/userdata/settings.json`, `client-settings.json`, `keybindings.json` (plus `~/bin/T3CodeTray.*` with `--with-tray`) | Deep-merges `settings.json` and `client-settings.json` while preserving existing `voiceMicrophones`, `voiceMicrophone`, and `favorites` |
-| `gemini` | `~/.gemini/config/config.json`, `plugins/dev-efficiency/*`, `skills` link, `skills.json`, and `~/.t3/userdata/providers/antigravity/*/config` | Deep-merges `config.json`; omits `rtk-compress` hook unless `rtk` is found (or `--force-rtk`); mirrors `skills`, `skills.json`, and `dev-efficiency` into T3 Code Antigravity profiles |
+| `gemini` | `~/.gemini/config/config.json`, `plugins/dev-efficiency/*`, `skills.json`, and T3 Antigravity profiles | Merges configuration, preserves extra registrations and routes library skills on demand. The RTK hook requires RTK or `--force-rtk`. |
 | `rtk` | `~/.rtk/filters.toml` | Written only if missing (unless `--force-configs`) |
 
 **Backups:** Before overwriting or modifying an existing config, script, profile, memory file, or newer `AGENTS.md` target, `install.mjs` saves the original file (preserving its relative path) under:
@@ -122,7 +122,7 @@ The ten [TStack workflows](https://github.com/t3dotgg/tstack/tree/b4260d887cf22b
 - **591 Unified Skills (`skills/<folder>`):** Installed into `~/.agents/skills/<folder>`, all equally available across hosts with on-demand routing (index at [`skills/INDEX.md`](./skills/INDEX.md)):
   - Claude Code junctions/symlinks skills into `~/.claude/skills/` (skipping enabled native plugin/synced duplicates) and marks them `user-invocable-only` in `skillOverrides`.
   - Codex & T3 Code keep all skills enabled (removing any legacy `# BEGIN MANAGED SKILLS` disabled block).
-  - Antigravity links `~/.gemini/config/skills` + `skills.json` + T3 Code Antigravity profiles.
+  - Antigravity and T3 profiles use the shared router. Type `use /<skill>` for an explicit request.
   - OpenCode reads skills on demand via `hooks/opencode/skill-router.ts`.
 
 ---

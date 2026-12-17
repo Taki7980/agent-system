@@ -175,82 +175,8 @@ if (re.test(raw)) {
 NODE
 fi
 
-# 5. Link canonical skills into Antigravity (~/.gemini/config/skills + skills.json + T3 Code isolated profiles)
-GEMINI_CONFIG_DIR="${HOME}/.gemini/config"
-mkdir -p "$GEMINI_CONFIG_DIR"
-GEMINI_SKILLS_LINK="${GEMINI_CONFIG_DIR}/skills"
-if [ -L "$GEMINI_SKILLS_LINK" ] && [ "$(readlink "$GEMINI_SKILLS_LINK")" = "$SRC_SKILLS" ]; then
-  :
-else
-  rm -rf "$GEMINI_SKILLS_LINK"
-  ln -s "$SRC_SKILLS" "$GEMINI_SKILLS_LINK"
-  echo "[antigravity] linked $GEMINI_SKILLS_LINK -> $SRC_SKILLS"
-fi
-
-if command -v node >/dev/null 2>&1; then
-  node - "$HOME" "$SRC_SKILLS" "$GEMINI_CONFIG_DIR" <<'NODE'
-const fs = require("fs"), path = require("path");
-const [home, srcSkills, geminiConfigDir] = process.argv.slice(2);
-const extraSkillRoots = [
-  path.join(srcSkills, "build-report", "report-to-google-doc", "SKILL.md"),
-  path.join(srcSkills, "build-report", "report-to-google-slides", "SKILL.md"),
-  path.join(srcSkills, "build-report", "report-to-pdf", "SKILL.md"),
-  path.join(home, ".codex", "skills", ".system"),
-  path.join(geminiConfigDir, "plugins", "egm", "skills"),
-  path.join(geminiConfigDir, "plugins", "egm", "openai", "skills"),
-];
-const entries = [];
-for (const p of extraSkillRoots) {
-  if (fs.existsSync(p)) entries.push({ path: p });
-}
-const syncedRoot = path.join(home, ".claude", "skills", "synced");
-if (fs.existsSync(syncedRoot)) {
-  const found = [];
-  (function walk(d) {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      if (e.name === ".staging") continue;
-      const full = path.join(d, e.name);
-      if (e.isDirectory()) walk(full);
-      else if (e.isFile() && e.name === "SKILL.md") found.push(full);
-    }
-  })(syncedRoot);
-  found.sort();
-  for (const f of found) entries.push({ path: f });
-}
-const content = JSON.stringify({ entries }, null, 2) + "\n";
-const geminiSkillsJson = path.join(geminiConfigDir, "skills.json");
-fs.writeFileSync(geminiSkillsJson, content, "utf8");
-console.log(`[antigravity] wrote ${geminiSkillsJson} (${entries.length} entries)`);
-
-const t3AgRoot = path.join(home, ".t3", "userdata", "providers", "antigravity");
-if (fs.existsSync(t3AgRoot)) {
-  const geminiSkillsLink = path.join(geminiConfigDir, "skills");
-  const devEffSrc = path.join(geminiConfigDir, "plugins", "dev-efficiency");
-  for (const prof of fs.readdirSync(t3AgRoot, { withFileTypes: true })) {
-    if (!prof.isDirectory()) continue;
-    const profCfg = path.join(t3AgRoot, prof.name, "config");
-    fs.mkdirSync(profCfg, { recursive: true });
-    const profSkills = path.join(profCfg, "skills");
-    if (!(fs.existsSync(profSkills) && fs.lstatSync(profSkills).isSymbolicLink() && fs.readlinkSync(profSkills) === geminiSkillsLink)) {
-      fs.rmSync(profSkills, { recursive: true, force: true });
-      fs.symlinkSync(geminiSkillsLink, profSkills);
-      console.log(`[t3-antigravity] linked ${profSkills} -> ${geminiSkillsLink}`);
-    }
-    fs.writeFileSync(path.join(profCfg, "skills.json"), content, "utf8");
-    if (fs.existsSync(devEffSrc)) {
-      const profPlugins = path.join(profCfg, "plugins");
-      fs.mkdirSync(profPlugins, { recursive: true });
-      const profDevEff = path.join(profPlugins, "dev-efficiency");
-      if (!(fs.existsSync(profDevEff) && fs.lstatSync(profDevEff).isSymbolicLink() && fs.readlinkSync(profDevEff) === devEffSrc)) {
-        fs.rmSync(profDevEff, { recursive: true, force: true });
-        fs.symlinkSync(devEffSrc, profDevEff);
-        console.log(`[t3-antigravity] linked ${profDevEff} -> ${devEffSrc}`);
-      }
-    }
-  }
-}
-NODE
-fi
+# 5. Route Antigravity skills on demand across profiles
+node "$HOME/.agents/scripts/antigravity-skills.mjs"
 
 # 6. Validate skill library & router integrity
 if command -v node >/dev/null 2>&1 && [ -f "${HOME}/.agents/scripts/skill-router.js" ]; then

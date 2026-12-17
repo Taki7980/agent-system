@@ -25,7 +25,7 @@ function loadRouterInIsolatedHome(routerPath, isolated) {
   const src = fs.readFileSync(routerPath, 'utf8');
   const patched = src.replace(
     /\bmain\(\);\s*$/,
-    '\nmodule.exports = { buildIndex, route, skillPath, scorePrompt, normSkillName, frontmatter };\n'
+    '\nmodule.exports = { buildIndex, formatAntigravity, route, skillPath, scorePrompt, normSkillName, frontmatter };\n'
   );
   assert.notEqual(patched, src, `Expected trailing main(); in ${routerPath}`);
 
@@ -307,5 +307,13 @@ test('skill instructions avoid credential dumps and tokenized asset links', () =
   for (const name of ['llms-full.md', 'llms-txt.md']) {
     const file = path.join(SHIPPED_SKILLS_DIR, 'unsloth', 'references', name);
     assert.ok(!unsafe.at(-1).test(fs.readFileSync(file, 'utf8')), file);
+  }
+});
+
+test('Antigravity routes every library skill on later invocations without native links', () => {
+  assert.ok(!fs.existsSync(path.join(iso.homeDir, '.gemini/config/skills')));
+  for (const name of skillFolders) {
+    const result = router.formatAntigravity({ invocationNum: 3, lastUserInput: '/' + name }, docs);
+    assert.ok(result.injectSteps?.[0].systemMessage.systemMessage.includes('/' + name + '/SKILL.md'), name);
   }
 });

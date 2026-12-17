@@ -1,6 +1,10 @@
 import { createInterface } from 'node:readline';
 
 const mode = process.argv[2];
+if (mode === '--help') {
+  console.log('logs: fold repeated lines; preserve producer exit status separately. brief: fresh agent. delta: continuing agent. Both read scoped JSONL patches with goal, scope, decisions, evidence, errors, next. Null clears a field.');
+  process.exit(0);
+}
 if (!['logs', 'delta', 'brief'].includes(mode)) throw Error('Expected logs, delta or brief');
 const fields = new Set(['goal', 'scope', 'decisions', 'evidence', 'errors', 'next']);
 const state = Object.create(null);

@@ -33,7 +33,7 @@ Routed skills are deduplicated per `(host[:agent], sessionId)` under `os.tmpdir(
 
 - **Claude Code (`UserPromptSubmit`):** `node "~/.agents/scripts/skill-router.js" --claude`
 - **Codex (`UserPromptSubmit`):** `~/.agents/scripts/skill-router.js --codex`
-- **Antigravity (`PreInvocation` via `dev-efficiency` plugin):** `node ~/.agents/scripts/skill-router.js --antigravity` (emits `injectSteps` on `invocationNum === 0`)
+- **Antigravity** runs `node ~/.agents/scripts/skill-router.js --antigravity` on every [PreInvocation](https://antigravity.google/docs/hooks/). Within a conversation, repeated steps for the same input and workspace share one hint. Changed requests can route earlier skills again.
 - **OpenCode (`hooks/opencode/skill-router.ts`):** `chat.message` runs `--json --host opencode --session <id> --cwd <dir> --query <prompt>`
 - **Manual / CLI query:** `node ~/.agents/scripts/skill-router.js --query "your task description"` (add `--explain` to inspect candidate scores, rule weights, BM25 scores, and repo boosts; `--bench` to benchmark warm routing latency)
 

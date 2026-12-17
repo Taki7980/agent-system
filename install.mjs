@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { collectNativeClaudePluginSkills } from './scripts/claude-skills.mjs';
+import { syncAntigravity } from './scripts/antigravity-skills.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -469,82 +470,6 @@ function stripCodexManagedSkills(tomlText) {
   return tomlText.replace(re, nl + nl).trimEnd() + nl;
 }
 
-function ensureDirLink(linkPath, targetPath, dryRun) {
-  const normTarget = path.resolve(targetPath);
-  if (fs.existsSync(linkPath)) {
-    try {
-      const st = fs.lstatSync(linkPath);
-      if (st.isSymbolicLink()) {
-        const cur = path.resolve(path.dirname(linkPath), fs.readlinkSync(linkPath));
-        if (cur === normTarget) return false;
-      }
-    } catch {}
-    if (dryRun) {
-      console.log(`[dry-run] relink ${linkPath} -> ${targetPath}`);
-      return true;
-    }
-    fs.rmSync(linkPath, { recursive: true, force: true });
-  } else if (dryRun) {
-    console.log(`[dry-run] link ${linkPath} -> ${targetPath}`);
-    return true;
-  }
-  fs.mkdirSync(path.dirname(linkPath), { recursive: true });
-  fs.symlinkSync(targetPath, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
-  return true;
-}
-
-function syncAntigravitySkills(dryRun) {
-  const srcSkills = path.join(HOME_DIR, '.agents', 'skills');
-  const geminiConfigDir = path.join(HOME_DIR, '.gemini', 'config');
-  const geminiSkillsLink = path.join(geminiConfigDir, 'skills');
-  ensureDir(geminiConfigDir, dryRun);
-  ensureDirLink(geminiSkillsLink, srcSkills, dryRun);
-
-  const extraSkillRoots = [
-    path.join(srcSkills, 'build-report', 'report-to-google-doc', 'SKILL.md'),
-    path.join(srcSkills, 'build-report', 'report-to-google-slides', 'SKILL.md'),
-    path.join(srcSkills, 'build-report', 'report-to-pdf', 'SKILL.md'),
-    path.join(HOME_DIR, '.codex', 'skills', '.system'),
-    path.join(geminiConfigDir, 'plugins', 'egm', 'skills'),
-    path.join(geminiConfigDir, 'plugins', 'egm', 'openai', 'skills'),
-  ];
-  const entries = [];
-  for (const p of extraSkillRoots) {
-    if (fs.existsSync(p)) entries.push({ path: p.replace(/\\/g, '/') });
-  }
-  const syncedRoot = path.join(HOME_DIR, '.claude', 'skills', 'synced');
-  if (fs.existsSync(syncedRoot)) {
-    const found = [];
-    (function walk(dir) {
-      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (e.name === '.staging') continue;
-        const full = path.join(dir, e.name);
-        if (e.isDirectory()) walk(full);
-        else if (e.isFile() && e.name === 'SKILL.md') found.push(full);
-      }
-    })(syncedRoot);
-    found.sort();
-    for (const f of found) entries.push({ path: f.replace(/\\/g, '/') });
-  }
-  const skillsJsonContent = JSON.stringify({ entries }, null, 2) + '\n';
-  writeTextFile(path.join(geminiConfigDir, 'skills.json'), skillsJsonContent, { dryRun, backup: false });
-
-  const t3AgRoot = path.join(HOME_DIR, '.t3', 'userdata', 'providers', 'antigravity');
-  if (fs.existsSync(t3AgRoot)) {
-    const devEffSrc = path.join(geminiConfigDir, 'plugins', 'dev-efficiency');
-    for (const prof of fs.readdirSync(t3AgRoot, { withFileTypes: true })) {
-      if (!prof.isDirectory()) continue;
-      const profCfg = path.join(t3AgRoot, prof.name, 'config');
-      ensureDir(profCfg, dryRun);
-      ensureDirLink(path.join(profCfg, 'skills'), geminiSkillsLink, dryRun);
-      writeTextFile(path.join(profCfg, 'skills.json'), skillsJsonContent, { dryRun, backup: false });
-      if (fs.existsSync(devEffSrc)) {
-        ensureDirLink(path.join(profCfg, 'plugins', 'dev-efficiency'), devEffSrc, dryRun);
-      }
-    }
-  }
-}
-
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const warnings = [];
@@ -835,7 +760,7 @@ function main() {
     }
     writeTextFile(path.join(devEffDir, 'hooks.json'), JSON.stringify(hooksObj, null, 2) + '\n', { dryRun: opts.dryRun });
 
-    syncAntigravitySkills(opts.dryRun);
+    if (!opts.dryRun) syncAntigravity(HOME_DIR);
   }
 
   if (opts.tools.has('rtk')) {

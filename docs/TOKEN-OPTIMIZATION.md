@@ -20,8 +20,8 @@ For the ten TStack slash commands on Windows, the previous router hints totaled 
 - **OpenCode (`hooks/opencode/skill-router.ts`):**
   - Rewrites `skill` tool description to point directly to `~/.agents/skills/<name>/SKILL.md` and injects matched skills per prompt via `chat.message`.
 - **Antigravity (`configs/gemini/plugins/dev-efficiency/` + `link-agents`):**
-  - `PreInvocation` runs `skill-router.js --antigravity` once on the initial prompt (`invocationNum === 0`).
-  - `link-agents` and `install.mjs` link `~/.gemini/config/skills -> ~/.agents/skills`, write `~/.gemini/config/skills.json`, and mirror both + `dev-efficiency` into every T3 Code Antigravity profile under `~/.t3/userdata/providers/antigravity/*/config`.
+  - `PreInvocation` checks every input. It skips repeated hints for unchanged input within the same conversation and agent. Without a conversation ID, it prioritizes availability and may repeat a hint.
+  - Managed library links are detached after a hook check and router probe. Link targets are recorded under `~/.agents/backups/antigravity-links-*.json`. Native slash autocomplete can omit library names. Use `use /ast-grep` or look up the exact path via `node ~/.agents/scripts/skill-router.js --query /ast-grep`. To restore native listing, recreate the recorded directory links in order while their paths are vacant. Re-running sync migrates them again.
 - **Unified skill library (`skills/<folder>`, 591 skills):**
   - All 591 unified skills are installed to `~/.agents/skills/<folder>` (pass `--skip-skills` to `install.mjs` to omit them), with direct router activation or manual lookup in `skills/INDEX.md`. Search the index for the relevant name instead of sending the entire index to a model.
 - **Dynamic per-prompt injection (`router/skill-router.js` v5):**
@@ -97,7 +97,7 @@ Instead of reading whole files or pasting web docs into context:
 
 ## T3 usage and handoffs
 
-Run `node ~/.agents/scripts/usage.mjs` for the newest local T3 usage snapshot. The table separates uncached input, cache reads, cache creation and output. Never add overlapping snapshots. Missing providers have no observations for that range. Add `--first` to independently sample all available local Codex and Claude JSONL sessions and OpenCode SQLite sessions (Node with node:sqlite). Medians include the prompt and any restored history. Antigravity aggregate totals cannot establish startup cost. The script prints counts only and writes no transcripts.
+Run `node ~/.agents/scripts/usage.mjs` for the newest local T3 usage snapshot. The table separates uncached input, cache reads, cache creation and output. Never add overlapping snapshots. Missing providers have no observations for that range. Add `--first` to independently sample all available local Codex and Claude JSONL sessions and OpenCode SQLite sessions (Node with node:sqlite). Medians include the prompt and any restored history. For T3 Antigravity, the local v1 usage cache supplies the earliest timestamped request per conversation database (kind 2), excluding duplicate rollups, empty databases and standalone CLI data. Profile numbers follow sorted profile paths. This is an inferred cache format. A stale snapshot cannot establish post-update savings. The script prints counts only and writes no transcripts.
 
 Use `node ~/.agents/scripts/context.mjs logs` on a repetitive human-readable log stream. It folds consecutive identical lines only when shorter, retaining counts and distinct errors. Keep the producer exit status separately and use raw output for machine parsing. Avoid duplicate filtering after RTK.
 

@@ -38,9 +38,21 @@ test('dashboard counts overlapping snapshots once and only the first input per s
     write('.codex/sessions/test.jsonl', [42,100].map(input_tokens => JSON.stringify({type:'event_msg',
       payload:{type:'token_count',info:{last_token_usage:{input_tokens}}}})).join('\n'));
     write('.claude/projects/test.jsonl',JSON.stringify({type:'assistant',message:{usage:{input_tokens:3,cache_read_input_tokens:9}}}));
+    const record = (at, input, kind) => [at,1,2,input,10,1,44,8,'request',0,0,kind,[]];
+    const db = name => '/providers/antigravity/' + name + '/antigravity-acp/conversations/a.db';
+    write('.t3/userdata/usage-antigravity-cache-v1.json', JSON.stringify({version:1, databases:{
+      [db('private-a')]:{c:[record(1,999,1),record(5,100,2),record(2,20,2)]},
+      [db('private-b').replaceAll('/',String.fromCharCode(92))]:{c:[record(3,40,2)]},
+      [db('invalid')]:{c:[record(1,-1,2)]},
+      '/antigravity-cli/conversations/a.db':{c:[record(3,1000,2)]}
+    }}));
     const out = run('usage.mjs','--first','',{...iso.env,AGENT_SYSTEM_HOME:iso.homeDir});
     assert.match(out,/custom.*12345/);
     assert.match(out,/codex .*median 42/);
     assert.match(out,/claude .*median 12/);
+    assert.match(out,/antigravity first .*sessions 2 median 41/);
+    assert.match(out,/profile 1 .*median 31/);
+    assert.match(out,/profile 2 .*median 51/);
+    assert.doesNotMatch(out,/private-/);
   } finally { iso.cleanup(); }
 });

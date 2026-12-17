@@ -1040,17 +1040,19 @@ function seenFile(host, sessionId) {
   return path.join(SESSION_DIR, `${safeHost}-${safeId}.json`);
 }
 
-function dedupeForSession(picked, host, sessionId) {
+function dedupeForSession(picked, host, sessionId, inputKey) {
   if (!sessionId || !picked.length) return picked;
   pruneOldSessions();
   const file = seenFile(host, sessionId);
   let seen = [];
   try { seen = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* first hint */ }
+  if (inputKey) seen = seen.inputKey === inputKey ? seen.skills : [];
   const fresh = picked.filter((n) => !seen.includes(n));
   if (fresh.length) {
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(seen.concat(fresh)));
+      const skills = seen.concat(fresh);
+      fs.writeFileSync(file, JSON.stringify(inputKey ? { inputKey, skills } : skills));
     } catch (e) { process.stderr.write(`skill-router: ${e.message}\n`); }
   }
   return fresh;
@@ -1065,8 +1067,16 @@ function skillPath(name, docs) {
   return `${dir}/${name}/SKILL.md`;
 }
 
-function hint(picked, docs) {
-  const paths = picked.map(name => skillPath(name, docs));
+function hint(picked, docs, prompt = '') {
+  // Keep structured results intact when a caller already supplied the exact path.
+  const supplied = prompt.replace(/\\/g, '/');
+  const paths = picked.map(name => skillPath(name, docs)).filter(file => {
+    const at = supplied.indexOf(file);
+    if (at < 0) return true;
+    return !/(?:^|[\s("'\x60])$/.test(supplied.slice(0, at)) ||
+      !/^(?:$|[\s)"'\x60,;])/.test(supplied.slice(at + file.length));
+  });
+  if (!paths.length) return '';
   if (paths.length > 1) {
     const root = path.posix.dirname(path.posix.dirname(paths[0])) + '/';
     if (paths.every(file => file.startsWith(root))) {
@@ -1077,7 +1087,6 @@ function hint(picked, docs) {
 }
 
 function formatAntigravity(input, docs) {
-  if (typeof input.invocationNum === 'number' && input.invocationNum !== 0) return {};
   const prompt = typeof input.lastUserInput === 'string' ? input.lastUserInput : '';
   if (!prompt) return {};
   const cwd = input.cwd || (Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : '') || '';
@@ -1085,9 +1094,12 @@ function formatAntigravity(input, docs) {
   const agent = input.agent || input.agent_type || input.subagent_type || input.role || '';
   const sessionKey = agent ? `antigravity:${agent}` : 'antigravity';
   let picked = route(prompt, allDocs, 'antigravity', cwd);
-  picked = dedupeForSession(picked, sessionKey, input.conversationId);
+  // Suppress repeated model steps for the same input, not future requests in this conversation.
+  const inputKey = crypto.createHash('sha256').update(JSON.stringify([cwd, prompt])).digest('hex');
+  picked = dedupeForSession(picked, sessionKey, input.conversationId || input.session_id, inputKey);
   if (!picked.length) return {};
-  return { injectSteps: [{ systemMessage: { systemMessage: hint(picked, allDocs) } }] };
+  const message = hint(picked, allDocs, prompt);
+  return message ? { injectSteps: [{ systemMessage: { systemMessage: message } }] } : {};
 }
 
 function audit(dir = SKILLS) {
@@ -1333,7 +1345,7 @@ function test() {
   // Antigravity PreInvocation contract
   const agy0 = formatAntigravity({ invocationNum: 0, lastUserInput: 'optimize slow postgres query with explain analyze' }, docs);
   assert.ok(Array.isArray(agy0.injectSteps) && agy0.injectSteps[0].systemMessage.systemMessage.includes('database-engineering/SKILL.md'));
-  assert.deepStrictEqual(formatAntigravity({ invocationNum: 1, lastUserInput: 'optimize slow postgres query with explain analyze' }, docs), {});
+  assert.ok(formatAntigravity({ invocationNum: 1, lastUserInput: '/ast-grep' }, docs).injectSteps);
   assert.deepStrictEqual(formatAntigravity({ invocationNum: 0, lastUserInput: 'what is kubernetes' }, docs), {});
 
   // Explicit-mention false-positive guards for generic single-word skill names
@@ -1523,7 +1535,7 @@ function main() {
 
   if (opts.json) {
     const paths = picked.map((n) => skillPath(n, docs));
-    process.stdout.write(JSON.stringify({ host: opts.host, agent: agent || undefined, skills: picked, paths, hint: picked.length ? hint(picked, docs) : '' }));
+    process.stdout.write(JSON.stringify({ host: opts.host, agent: agent || undefined, skills: picked, paths, hint: hint(picked, docs, prompt) }));
     return;
   }
 
@@ -1536,7 +1548,7 @@ function main() {
     return;
   }
 
-  if (picked.length) process.stdout.write(hint(picked, docs));
+  if (picked.length) process.stdout.write(hint(picked, docs, prompt));
 }
 
 main();

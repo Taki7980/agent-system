@@ -79,5 +79,31 @@ if (process.argv.includes('--first')) {
     } catch (error) { console.warn('OpenCode usage unavailable', error.code); }
   }
   report('opencode', values);
-  console.log('antigravity first input unavailable in aggregate cache');
+  const cache = path.join(home, '.t3/userdata/usage-antigravity-cache-v1.json');
+  const profiles = new Map();
+  if (fs.existsSync(cache)) {
+    const data = JSON.parse(fs.readFileSync(cache, 'utf8'));
+    if (data.version === 1) {
+      for (const [key, db] of Object.entries(data.databases ?? {})) {
+        const profile = key.replaceAll('\\', '/').match(/\/providers\/antigravity\/([^/]+)\/antigravity-acp\/conversations\//)?.[1];
+        if (!profile || !Array.isArray(db?.c)) continue;
+        // v1 also contains duplicate rollups (kind 1) stamped at conversation start.
+        // Only kind 2 carries per-request timestamps. Count one request per database.
+        let first;
+        for (const row of db.c) {
+          if (!Array.isArray(row) || row[11] !== 2 || !Number.isSafeInteger(row[0]) || row[0] <= 0) continue;
+          if (!first || row[0] < first[0]) first = row;
+        }
+        if (!first || ![3,4,5].every(i => Number.isSafeInteger(first[i]) && first[i] >= 0)) continue;
+        if (!profiles.has(profile)) profiles.set(profile, []);
+        profiles.get(profile).push({ at: first[0], input: first[3] + first[4] + first[5] });
+      }
+    }
+  }
+  const samples = [...profiles.values()].flat();
+  report('antigravity', samples.map(s => s.input));
+  for (const [i, name] of [...profiles.keys()].sort().entries()) {
+    report('antigravity profile ' + (i + 1), profiles.get(name).map(s => s.input));
+  }
+  if (samples.length) console.log('Latest sampled Antigravity start', new Date(Math.max(...samples.map(s => s.at))).toISOString());
 }

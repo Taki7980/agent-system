@@ -46,6 +46,17 @@ test('dry-run leaves isolated temp home with spaces untouched', () => {
 test('fresh default install + verify succeeds in isolated temp home with spaces', () => {
   const iso = createIsolatedHome('agent-sys-fresh-');
   try {
+    const base = path.join(iso.homeDir, '.gemini/config');
+    const library = path.join(iso.homeDir, '.agents/skills');
+    const profiles = path.join(iso.homeDir, '.t3/userdata/providers/antigravity');
+    const profile = path.join(profiles, 'test/config');
+    const custom = path.join(profiles, 'custom/config/skills');
+    for (const dir of [base, library, profile, custom]) fs.mkdirSync(dir, {recursive:true});
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(library, path.join(base, 'skills'), linkType);
+    fs.symlinkSync(path.join(base, 'skills'), path.join(profile, 'skills'), linkType);
+    fs.writeFileSync(path.join(custom, 'keep.txt'), 'keep');
+    fs.writeFileSync(path.join(profile, 'skills.json'), JSON.stringify({entries:[{path:'custom'}]}));
     const installRes = runNode(INSTALL_SCRIPT, [], { env: iso.env });
     assert.equal(
       installRes.status,
@@ -54,6 +65,21 @@ test('fresh default install + verify succeeds in isolated temp home with spaces'
     );
     assert.match(installRes.stdout, /Verification PASSED\./);
 
+    for (const dir of [base, profile]) {
+      assert.equal(fs.lstatSync(path.join(dir, 'skills'), { throwIfNoEntry:false }), undefined);
+      assert.ok(fs.existsSync(path.join(dir, 'plugins/dev-efficiency/hooks.json')));
+    }
+    assert.equal(fs.readFileSync(path.join(custom, 'keep.txt'), 'utf8'), 'keep');
+    assert.equal(assertValidJsonNoPlaceholders(path.join(profile, 'skills.json')).entries[0].path, 'custom');
+    const sync = path.join(iso.homeDir, '.agents/scripts/antigravity-skills.mjs');
+    assert.equal(runNode(sync, [], {env:iso.env}).status, 0);
+    fs.symlinkSync(library, path.join(base, 'skills'), linkType);
+    const cfg = path.join(profile, 'config.json');
+    fs.writeFileSync(cfg, JSON.stringify({plugins:{'dev-efficiency':{enabled:false}}}));
+    assert.notEqual(runNode(sync, [], {env:iso.env}).status, 0);
+    assert.ok(fs.lstatSync(path.join(base, 'skills')).isSymbolicLink());
+    fs.writeFileSync(cfg, '{}');
+    assert.equal(runNode(sync, [], {env:iso.env}).status, 0);
     const verifyRes = runNode(VERIFY_SCRIPT, [], { env: iso.env });
     assert.equal(
       verifyRes.status,

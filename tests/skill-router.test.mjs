@@ -165,6 +165,18 @@ test('no unrelated skills leak into trivial or standard engineering prompts', ()
   }
 });
 
+test('supplied exact skill paths only suppress redundant text', () => {
+  const file = toForwardSlash(iso.homeDir) + '/.agents/skills/modernize/SKILL.md';
+  const query = prompt => runRouterJson(routerPath, prompt, { env: iso.env, host: 'antigravity' });
+  const result = query('use /modernize from ' + file);
+  assert.deepEqual(result.paths, [file]);
+  assert.equal(result.hint, '');
+  assert.ok(query('use /modernize from ' + file + '.bak').hint.includes(file));
+  const mixed = query('use /modernize and /council from ' + file);
+  assert.match(mixed.hint, /council\/SKILL.md/);
+  assert.ok(!mixed.hint.includes(file));
+});
+
 test('multi-skill hints preserve every path with one shared root', () => {
   for (const host of ['codex', 'claude', 'opencode', 'antigravity']) {
     const out = runRouterJson(routerPath, 'use /modernize and /full-send and /council', { env: iso.env, host });
@@ -311,4 +323,17 @@ test('sample new skills route accurately across hosts', () => {
       `Expected flat skill path for ${expected}, got ${JSON.stringify(out.paths)}`
     );
   }
+});
+
+test('Antigravity routes changed inputs and deduplicates repeated model steps', () => {
+  function invoke(invocationNum, lastUserInput) {
+    const input = JSON.stringify({ invocationNum, lastUserInput, conversationId: 'steps' });
+    const result = runNode(routerPath, ['--antigravity'], { env: iso.env, input });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).injectSteps?.[0].systemMessage.systemMessage;
+  }
+  assert.match(invoke(0, '/ast-grep'), /ast-grep\/SKILL.md/);
+  assert.equal(invoke(1, '/ast-grep'), undefined);
+  assert.match(invoke(2, '/modernize'), /modernize\/SKILL.md/);
+  assert.match(invoke(3, '/ast-grep'), /ast-grep\/SKILL.md/);
 });
