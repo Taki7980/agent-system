@@ -22,6 +22,6 @@ SOFTWARE.
 
 ---
 
-Notice on bundled skills: Individual skills under `skills/` and `skills-archive/`
+Notice on bundled skills: Individual skills under `skills/`
 may carry their own upstream LICENSE files or license headers from their
 respective authors; those terms continue to apply to those directories.

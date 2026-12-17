@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { collectNativeClaudePluginSkills } from './scripts/claude-skills.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -12,8 +13,7 @@ const ALL_TOOLS = ['claude', 'codex', 'opencode', 't3', 'gemini', 'rtk'];
 
 function printHelp() {
   console.log(`Usage: node verify.mjs [options]
-  --skip-archive    Skip verifying archived Hermes skills and Hermes routing
-  --skip-skills     Skip verifying active/archived skills, router checks, and token-audit
+  --skip-skills     Skip verifying all skills, router checks, and token-audit
   --tools=...       Comma-separated subset of: ${ALL_TOOLS.join(',')} or all (default: all)
   -h, --help        Show this help message`);
 }
@@ -21,7 +21,6 @@ function printHelp() {
 function parseArgs(argv) {
   const opts = {
     skipSkills: false,
-    skipArchive: false,
     tools: new Set(ALL_TOOLS),
   };
   for (const arg of argv) {
@@ -30,8 +29,6 @@ function parseArgs(argv) {
       process.exit(0);
     } else if (arg === '--skip-skills') {
       opts.skipSkills = true;
-    } else if (arg === '--skip-archive') {
-      opts.skipArchive = true;
     } else if (arg.startsWith('--tools=')) {
       const val = arg.slice('--tools='.length).trim();
       if (val.toLowerCase() === 'all') {
@@ -67,6 +64,19 @@ function listSkillDirs(dir) {
     if (fs.existsSync(path.join(dir, e.name, 'SKILL.md'))) names.push(e.name);
   }
   return names.sort();
+}
+
+function missingSkillFiles(source, installed, relative) {
+  const missing = [];
+  for (const entry of fs.readdirSync(path.join(source, relative), { withFileTypes: true })) {
+    const file = path.join(relative, entry.name);
+    if (entry.isDirectory()) {
+      missing.push(...missingSkillFiles(source, installed, file));
+    } else if (entry.isFile() && !fs.statSync(path.join(installed, file), { throwIfNoEntry: false })?.isFile()) {
+      missing.push(file);
+    }
+  }
+  return missing;
 }
 
 function formatMissingNames(names, limit = 20) {
@@ -148,23 +158,21 @@ function main() {
     }
   }
 
-  // 2. Skills & Archive (dynamically verified against shipped repo skills)
+  // 2. Skills (dynamically verified against shipped repo skills)
   const repoActiveDir = path.join(REPO_ROOT, 'skills');
-  const repoHermesDir = path.join(REPO_ROOT, 'skills-archive', 'hermes');
   const shippedActive = listSkillDirs(repoActiveDir);
-  const shippedHermes = listSkillDirs(repoHermesDir);
 
   let activeCount = 0;
   let claudeSkillCount = 0;
-  let archiveCount = 0;
   if (!opts.skipSkills) {
     check(shippedActive.length > 0, `No shipped active skills found in ${repoActiveDir}`);
     const activeDir = path.join(HOME_DIR, '.agents', 'skills');
-    const missingActive = shippedActive.filter((name) => !fs.existsSync(path.join(activeDir, name, 'SKILL.md')));
+    check(fs.existsSync(path.join(activeDir, 'INDEX.md')), 'Missing skill index');
+    const missingActive = shippedActive.flatMap((name) => missingSkillFiles(repoActiveDir, activeDir, name));
     activeCount = listSkillDirs(activeDir).length;
     check(
       missingActive.length === 0,
-      `Missing ${missingActive.length}/${shippedActive.length} active skill(s) in ${activeDir}: ${formatMissingNames(missingActive)}`
+      `Missing ${missingActive.length} active skill file(s) in ${activeDir}: ${formatMissingNames(missingActive)}`
     );
 
     if (opts.tools.has('claude')) {
@@ -174,25 +182,16 @@ function main() {
           if (fs.existsSync(path.join(csDir, e, 'SKILL.md'))) claudeSkillCount++;
         }
       }
-      check(claudeSkillCount > 0, `Expected linked skills in ${csDir}, found ${claudeSkillCount}`);
-    }
-
-    if (!opts.skipArchive) {
-      check(shippedHermes.length > 0, `No shipped Hermes skills found in ${repoHermesDir}`);
-      const archDir = path.join(HOME_DIR, '.agents', 'skills-archive', 'hermes');
-      if (fs.existsSync(path.join(repoHermesDir, 'INDEX.md'))) {
-        check(fs.existsSync(path.join(archDir, 'INDEX.md')), `Missing ${path.join(archDir, 'INDEX.md')}`);
-      }
-      const missingHermes = shippedHermes.filter((name) => !fs.existsSync(path.join(archDir, name, 'SKILL.md')));
-      archiveCount = listSkillDirs(archDir).length;
-      check(
-        missingHermes.length === 0,
-        `Missing ${missingHermes.length}/${shippedHermes.length} archived Hermes skill(s) in ${archDir}: ${formatMissingNames(missingHermes)}`
-      );
+      const settings = path.join(HOME_DIR, '.claude', 'settings.json');
+      const plugins = fs.existsSync(settings) ? JSON.parse(fs.readFileSync(settings, 'utf8')).enabledPlugins : {};
+      const native = collectNativeClaudePluginSkills(HOME_DIR, plugins);
+      const missingLinks = shippedActive.filter(name => !native.has(name) &&
+        !fs.existsSync(path.join(csDir, name, 'SKILL.md')));
+      check(!missingLinks.length, `Missing Claude skill links in ${csDir}: ${formatMissingNames(missingLinks)}`);
     }
   }
 
-  // 3. Skill router v5 self-test, audit, Hermes query & token-audit --env
+  // 3. Skill router v5 self-test, audit, explicit query & token-audit --env
   const routerPath = path.join(HOME_DIR, '.agents', 'scripts', 'skill-router.js');
   check(fs.existsSync(routerPath), `Missing ${routerPath}`);
   if (opts.tools.has('claude')) {
@@ -205,6 +204,7 @@ function main() {
 
   let isolatedTmp = null;
   if (process.env.AGENT_SYSTEM_HOME) {
+    fs.mkdirSync(os.tmpdir(), { recursive: true });
     isolatedTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-system-verify-'));
   }
 
@@ -223,33 +223,31 @@ function main() {
         if (r.status === 0) console.log(`  [PASS] ${(r.stdout || '').trim().split(/\r?\n/)[0]}`);
       }
 
-      if (!opts.skipArchive) {
-        const expectedAstGrep = path.join(HOME_DIR, '.agents', 'skills-archive', 'hermes', 'ast-grep', 'SKILL.md');
-        const q = spawnSync(process.execPath, [routerPath, '--json', '--query', 'use ast-grep'], {
-          encoding: 'utf8',
-          env: testEnv,
-          cwd: HOME_DIR,
-        });
-        if (q.status !== 0) {
-          failures.push(`skill-router.js --json --query 'use ast-grep' failed: ${formatSpawnFailure(q)}`);
-        } else {
-          let parsed = null;
-          try {
-            parsed = JSON.parse(q.stdout || '');
-          } catch (err) {
-            failures.push(`skill-router.js --json --query 'use ast-grep' returned invalid JSON: ${err.message}`);
-          }
-          if (parsed) {
-            const hasSkill = Array.isArray(parsed.skills) && parsed.skills.includes('ast-grep');
-            const paths = Array.isArray(parsed.paths) ? parsed.paths : [];
-            const matchedPath = paths.find((p) => typeof p === 'string' && sameExistingPath(p, expectedAstGrep));
-            const ok = hasSkill && Boolean(matchedPath && fs.existsSync(matchedPath));
-            check(
-              ok,
-              `skill-router.js --json --query 'use ast-grep' did not resolve ${expectedAstGrep} (skills=${JSON.stringify(parsed.skills || [])}, paths=${JSON.stringify(paths)})`
-            );
-            if (ok) console.log(`  [PASS] skill-router.js --json --query 'use ast-grep' -> ${matchedPath}`);
-          }
+      const expectedAstGrep = path.join(HOME_DIR, '.agents', 'skills', 'ast-grep', 'SKILL.md');
+      const q = spawnSync(process.execPath, [routerPath, '--json', '--query', 'use ast-grep'], {
+        encoding: 'utf8',
+        env: testEnv,
+        cwd: HOME_DIR,
+      });
+      if (q.status !== 0) {
+        failures.push(`skill-router.js --json --query 'use ast-grep' failed: ${formatSpawnFailure(q)}`);
+      } else {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(q.stdout || '');
+        } catch (err) {
+          failures.push(`skill-router.js --json --query 'use ast-grep' returned invalid JSON: ${err.message}`);
+        }
+        if (parsed) {
+          const hasSkill = Array.isArray(parsed.skills) && parsed.skills.includes('ast-grep');
+          const paths = Array.isArray(parsed.paths) ? parsed.paths : [];
+          const matchedPath = paths.find((p) => typeof p === 'string' && sameExistingPath(p, expectedAstGrep));
+          const ok = hasSkill && Boolean(matchedPath && fs.existsSync(matchedPath));
+          check(
+            ok,
+            `skill-router.js --json --query 'use ast-grep' did not resolve ${expectedAstGrep} (skills=${JSON.stringify(parsed.skills || [])}, paths=${JSON.stringify(paths)})`
+          );
+          if (ok) console.log(`  [PASS] skill-router.js --json --query 'use ast-grep' -> ${matchedPath}`);
         }
       }
     }
@@ -352,8 +350,7 @@ function main() {
   const cliStatus = clis.map((c) => `${c}=${findBinary(c) ? 'found' : 'missing'}`).join(', ');
   const activeSummary = opts.skipSkills ? 'skipped' : `${activeCount}/${shippedActive.length}`;
   const claudeSummary = (opts.skipSkills || !opts.tools.has('claude')) ? 'skipped' : `${claudeSkillCount}`;
-  const archiveSummary = (opts.skipSkills || opts.skipArchive) ? 'skipped' : `${archiveCount}/${shippedHermes.length}`;
-  console.log(`  [INFO] Active skills: ${activeSummary}, Claude linked: ${claudeSummary}, Archived skills: ${archiveSummary}`);
+  console.log(`  [INFO] Active skills: ${activeSummary}, Claude linked: ${claudeSummary}`);
   console.log(`  [INFO] Companion CLIs: ${cliStatus}`);
 
   if (failures.length) {

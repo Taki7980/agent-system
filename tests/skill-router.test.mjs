@@ -20,11 +20,15 @@ before(() => {
   // Run installer to populate isolated home; verification exit code is tested in install-verify.test.mjs.
   runNode(INSTALL_SCRIPT, [], { env: iso.env });
   routerPath = path.join(iso.homeDir, '.agents', 'scripts', 'skill-router.js');
+  const installedSkillsDir = path.join(iso.homeDir, '.agents', 'skills');
   assert.ok(fs.existsSync(routerPath), `Missing installed router at ${routerPath}`);
-  assert.ok(fs.existsSync(path.join(iso.homeDir, '.agents', 'skills')), 'Missing installed skills');
-  assert.ok(
-    fs.existsSync(path.join(iso.homeDir, '.agents', 'skills-archive', 'hermes')),
-    'Missing installed Hermes archive'
+  assert.ok(fs.existsSync(installedSkillsDir), 'Missing installed skills');
+  assert.ok(fs.existsSync(path.join(installedSkillsDir, 'ast-grep', 'SKILL.md')), 'Missing installed ast-grep skill');
+  assert.ok(fs.existsSync(path.join(installedSkillsDir, 'debug', 'SKILL.md')), 'Missing installed debug skill');
+  assert.equal(
+    fs.existsSync(path.join(iso.homeDir, '.agents', 'skills-archive')),
+    false,
+    'Legacy skills-archive directory must not be installed'
   );
 });
 
@@ -32,10 +36,12 @@ after(() => {
   if (iso) iso.cleanup();
 });
 
-test('Hermes explicit ast-grep routes to archived ast-grep SKILL.md', () => {
+test('explicit ast-grep routes to flat .agents/skills/ast-grep/SKILL.md', () => {
+  const expectedSuffix = '/.agents/skills/ast-grep/SKILL.md';
   for (const query of [
     'use ast-grep to rewrite console.log calls',
     'use /ast-grep on src/',
+    'use $ast-grep on src/',
     'use the ast-grep skill to find empty catch blocks',
   ]) {
     const out = runRouterJson(routerPath, query, { env: iso.env });
@@ -43,22 +49,25 @@ test('Hermes explicit ast-grep routes to archived ast-grep SKILL.md', () => {
       out.skills.includes('ast-grep'),
       `Expected ast-grep in skills for ${JSON.stringify(query)}, got ${JSON.stringify(out)}`
     );
-    const expectedSuffix = '/skills-archive/hermes/ast-grep/SKILL.md';
     assert.ok(
       out.paths.some((p) => toForwardSlash(p).startsWith(iso.homeFwd) && toForwardSlash(p).endsWith(expectedSuffix)),
       `Expected path ending with ${expectedSuffix} inside ${iso.homeFwd}, got ${JSON.stringify(out.paths)}`
     );
-    assert.ok(out.hint.includes('skills-archive/hermes/ast-grep/SKILL.md'));
+    assert.equal(out.hint, 'If relevant: ' + out.paths.join(', '));
+    assert.ok(out.hint.includes('.agents/skills/ast-grep/SKILL.md'));
+    assert.equal(out.hint.includes('skills-archive'), false, `Unexpected archive reference in hint: ${out.hint}`);
   }
 });
 
-test('debug and gsd-debug aliases resolve by path to skills-archive/hermes/debug/SKILL.md', () => {
-  const expectedSuffix = '/skills-archive/hermes/debug/SKILL.md';
+test('debug and gsd-debug aliases resolve by path to .agents/skills/debug/SKILL.md', () => {
+  const expectedSuffix = '/.agents/skills/debug/SKILL.md';
 
   for (const query of [
     'use gsd-debug to investigate this failure',
     'use /gsd-debug on this regression',
+    'use $gsd-debug on this regression',
     'use /debug to investigate this failure',
+    'use $debug to investigate this failure',
     'use the debug skill to investigate this failure',
   ]) {
     const out = runRouterJson(routerPath, query, { env: iso.env });
@@ -83,7 +92,7 @@ test('debug and gsd-debug aliases resolve by path to skills-archive/hermes/debug
   );
 });
 
-test('no unrelated Hermes skills leak into trivial or standard engineering prompts', () => {
+test('no unrelated skills leak into trivial or standard engineering prompts', () => {
   const trivialPrompts = [
     'fix typo in README',
     'what is kubernetes',
@@ -98,25 +107,60 @@ test('no unrelated Hermes skills leak into trivial or standard engineering promp
   }
 
   const standardPrompts = [
-    ['debug why login is flaky', 'diagnosing-bugs'],
-    ['optimize slow postgres query with explain analyze and composite index', 'database-engineering'],
-    ['review my code changes in this PR', 'review-agent'],
-    ['design a rest api with idempotency and pagination', 'api-design'],
-    ['search for function calls and rewrite helper names across src', null],
+    {
+      prompt: 'debug why login is flaky',
+      expected: 'diagnosing-bugs',
+      forbidden: ['debug', 'gsd-debug', 'ast-grep'],
+    },
+    {
+      prompt: 'optimize slow postgres query with explain analyze and composite index',
+      expected: 'database-engineering',
+      forbidden: ['debug', 'ast-grep'],
+    },
+    {
+      prompt: 'review my code changes in this PR',
+      expected: 'code-review',
+      forbidden: ['gsd-code-review', 'github-code-review', 'code-review-graph', 'debug'],
+    },
+    {
+      prompt: 'design a rest api with idempotency and pagination',
+      expected: 'api-design',
+      forbidden: ['api-and-interface-design', 'debug', 'ast-grep'],
+    },
+    {
+      prompt: 'search for function calls and rewrite helper names across src',
+      expected: null,
+      forbidden: ['ast-grep', 'code-review-graph', 'debug'],
+    },
   ];
-  for (const [prompt, expectedSkill] of standardPrompts) {
+  for (const { prompt, expected, forbidden } of standardPrompts) {
     const out = runRouterJson(routerPath, prompt, { env: iso.env });
-    if (expectedSkill) {
+    if (expected) {
+      assert.deepEqual(
+        out.skills,
+        [expected],
+        `Expected only ${expected} for ${JSON.stringify(prompt)}, got ${JSON.stringify(out)}`
+      );
       assert.ok(
-        out.skills.includes(expectedSkill),
-        `Expected ${expectedSkill} for ${JSON.stringify(prompt)}, got ${JSON.stringify(out)}`
+        out.paths.some(
+          (p) =>
+            toForwardSlash(p).startsWith(iso.homeFwd) &&
+            toForwardSlash(p).endsWith(`/.agents/skills/${expected}/SKILL.md`)
+        ),
+        `Expected flat skill path for ${expected}, got ${JSON.stringify(out.paths)}`
       );
     }
-    const hermesPaths = out.paths.filter((p) => toForwardSlash(p).includes('/skills-archive/hermes/'));
+    const leaked = out.skills.filter((s) => forbidden.includes(s));
     assert.deepEqual(
-      hermesPaths,
+      leaked,
       [],
-      `Unrelated Hermes skills leaked for ${JSON.stringify(prompt)}: ${JSON.stringify(out)}`
+      `Unrelated skills leaked for ${JSON.stringify(prompt)}: ${JSON.stringify(out)}`
+    );
+    const archivePaths = out.paths.filter((p) => toForwardSlash(p).includes('/skills-archive/'));
+    assert.deepEqual(
+      archivePaths,
+      [],
+      `Unexpected archive path returned for ${JSON.stringify(prompt)}: ${JSON.stringify(out)}`
     );
   }
 });
@@ -202,6 +246,8 @@ test('sample new skills route accurately across hosts', () => {
     { query: 'use terraform-cloud-iac for this module', expected: 'terraform-cloud-iac', host: 'claude' },
     { query: 'author a windows powershell 5.1 script with LiteralPath quoting and LASTEXITCODE', expected: 'windows-powershell-engineering', host: 'claude' },
     { query: 'use windows-powershell-engineering on this ps1 script', expected: 'windows-powershell-engineering', host: 'codex' },
+    { query: 'rebase this PR', expected: 'modernize', host: 'codex' },
+    { query: 'rebase my pull request onto main', expected: 'modernize', host: 'claude' },
     // Additional recent skills
     { query: 'full send this change', expected: 'full-send', host: 'claude' },
     { query: 'full stop when the PR is ready', expected: 'full-stop', host: 'codex' },
@@ -216,6 +262,10 @@ test('sample new skills route accurately across hosts', () => {
     { query: 'use sol-loop to review this change', expected: 'sol-loop', host: 'opencode' },
     { query: 'design a rest api with idempotency and pagination', expected: 'api-design', host: 'claude' },
     { query: 'our server crashes under traffic spikes when downstream stripe times out', expected: 'resilience-patterns', host: 'codex' },
+    // Flattened skills routed under unified ~/.agents/skills
+    { query: 'find every call using ast-grep structural search', expected: 'ast-grep', host: 'claude' },
+    { query: 'query callers_of and importers_of with code-review-graph', expected: 'code-review-graph', host: 'codex' },
+    { query: 'build a python mcp server with @mcp.tool', expected: 'fastmcp', host: 'opencode' },
   ];
 
   for (const { query, expected, host } of cases) {
@@ -228,9 +278,9 @@ test('sample new skills route accurately across hosts', () => {
       out.paths.some(
         (p) =>
           toForwardSlash(p).startsWith(iso.homeFwd) &&
-          toForwardSlash(p).endsWith(`/skills/${expected}/SKILL.md`)
+          toForwardSlash(p).endsWith(`/.agents/skills/${expected}/SKILL.md`)
       ),
-      `Expected active skill path for ${expected}, got ${JSON.stringify(out.paths)}`
+      `Expected flat skill path for ${expected}, got ${JSON.stringify(out.paths)}`
     );
   }
 });

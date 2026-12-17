@@ -2,7 +2,7 @@
 
 A complete, portable AI agent operating system built around **one canonical skill and rule library (`~/.agents`)**, wired automatically into **Claude Code, OpenAI Codex, OpenCode, T3 Code, Antigravity/Gemini, and RTK**, and optionally paired with **[AI Workflow V3](https://github.com/Taki7980/Ai-workflow-V3)** + **Code Review Graph (`code-review-graph` / CRG)** for bounded context retrieval and AST blast-radius analysis.
 
-Includes **603 top-level skills** (**269 active skills** in `skills/` + **334 top-level archived Hermes skills** in `skills-archive/hermes/`, installed by default unless `--skip-archive` is passed), a zero-LLM **v5 BM25 + regex skill router**, **15 specialist role profiles**, and **cross-tool token-optimization & precision playbooks**.
+Includes **591 unified skills** under `skills/<folder>` (installed to `~/.agents/skills/<folder>`, all equally available, with [`skills/INDEX.md`](./skills/INDEX.md)), a zero-LLM **v5 BM25 + regex skill router**, **15 specialist role profiles**, and **cross-tool token-optimization & precision playbooks**.
 
 ---
 
@@ -20,12 +20,12 @@ node verify.mjs
 
 ### Minimal Tool Selection
 
-By default, `install.mjs` configures all 6 supported targets (`claude,codex,opencode,t3,gemini,rtk`) and copies both the 269 active skills and the 334 top-level archived Hermes skills. Narrow the install with `--tools=...` and `--skip-archive`, then pass matching flags to `verify.mjs`:
+By default, `install.mjs` configures all 6 supported targets (`claude,codex,opencode,t3,gemini,rtk`) and copies all 591 unified skills to `~/.agents/skills/<folder>`. Narrow the install with `--tools=...` and `--skip-skills`, then pass matching flags to `verify.mjs`:
 
 ```bash
-# Example: Claude Code only, 269 active skills only (skip 334 archived Hermes skills)
-node install.mjs --tools=claude --skip-archive
-node verify.mjs --tools=claude --skip-archive
+# Example: Claude Code only, skip skills (rules, router, hooks, profiles, and configs only)
+node install.mjs --tools=claude --skip-skills
+node verify.mjs --tools=claude --skip-skills
 ```
 
 Valid `--tools` values: `claude`, `codex`, `opencode`, `t3`, `gemini`, `rtk` (comma-separated, or `all`).
@@ -55,15 +55,13 @@ node verify.mjs
 | --- | --- | --- |
 | `install.mjs` | `--dry-run` | Preview every copy, link, merge, and backup without writing files |
 | `install.mjs` | `--tools=claude,codex,opencode,t3,gemini,rtk` | Install only a comma-separated subset of tools (default: all) |
-| `install.mjs` | `--skip-archive` | Install the 269 active skills only; skip the 334 top-level archived Hermes skills |
 | `install.mjs` | `--skip-skills` | Install rules, router, hooks, profiles, and configs only |
 | `install.mjs` | `--force-configs` | Overwrite existing tool configs instead of merging (backups saved first) |
 | `install.mjs` | `--force-rtk` | Write RTK hooks even if `rtk` is not yet on `PATH` |
 | `install.mjs` | `--with-adhd` | Add Claude Code `SessionStart` hook for compact `adhd-rules.md` |
 | `install.mjs` | `--with-tray` | Windows only: install `T3CodeTray.ps1` and `T3CodeTray.vbs` to `~/bin` |
 | `verify.mjs` | `--tools=...` | Verify only the selected tool targets (default: all) |
-| `verify.mjs` | `--skip-archive` | Skip archived Hermes skill count and `INDEX.md` checks |
-| `verify.mjs` | `--skip-skills` | Skip active, Claude-linked, and archived skill checks |
+| `verify.mjs` | `--skip-skills` | Skip skill count, `INDEX.md`, and Claude-linked skill checks |
 
 ---
 
@@ -71,8 +69,7 @@ node verify.mjs
 
 `install.mjs` creates canonical assets under `~/.agents/` (or `$AGENT_SYSTEM_HOME/.agents/`) regardless of `--tools`:
 - `~/.agents/AGENTS.md` (canonical rules) and `~/.agents/preferences.md` (created only if missing, unless `--force-configs`)
-- `~/.agents/skills/` (269 active skills, unless `--skip-skills`)
-- `~/.agents/skills-archive/hermes/` (334 top-level archived Hermes skills + `INDEX.md`, unless `--skip-archive` or `--skip-skills`)
+- `~/.agents/skills/` (591 unified skills + [`skills/INDEX.md`](./skills/INDEX.md), unless `--skip-skills`)
 - `~/.agents/scripts/` (`skill-router.js`, `token-audit.js`, `rtk-antigravity-hook.js`, helper scripts), `~/.agents/link-agents.ps1`, `~/.agents/link-agents.sh`, `~/.agents/memory/`, `~/.agents/profiles/`, `~/.agents/shared-context/`, and the compatibility shim `~/.claude/hooks/skill-router.js`
 
 Per-tool config impact (applied only for tools included in `--tools`):
@@ -101,7 +98,7 @@ Run the end-to-end verification script (also invoked automatically at the end of
 node verify.mjs
 ```
 
-`verify.mjs` checks `AGENTS.md` SHA-256 sync, active/archived skill counts, `skill-router.js --test` and `--audit`, `token-audit.js --env`, `memory/*.js --selftest`, JSON validity, and unresolved template placeholders across installed configs.
+`verify.mjs` checks `AGENTS.md` SHA-256 sync, all shipped skill files (including scripts, `skills/INDEX.md`, and wrapper sources), `skill-router.js --test` and `--audit`, `token-audit.js --env`, `memory/*.js --selftest`, JSON validity, and unresolved template placeholders across installed configs.
 
 For repository-level test suites and standalone router checks:
 
@@ -114,16 +111,19 @@ node ~/.agents/scripts/token-audit.js --env
 
 ---
 
-## Skill Library (603 Top-Level Skills) & On-Demand Routing
+## Skill Library (591 Unified Skills) & On-Demand Routing
 
-- **269 Active Skills (`skills/`):** Linked into `~/.agents/skills/` and wired across hosts without static prompt bloat:
-  - Claude Code junctions/symlinks active skills into `~/.claude/skills/` (skipping enabled native plugin/synced duplicates) and marks them `user-invocable-only` in `skillOverrides`.
-  - Codex & T3 Code keep all active skills enabled (removing any legacy `# BEGIN MANAGED SKILLS` disabled block).
+Use `/name` or `$name` to select a skill through the router. The [index](skills/INDEX.md) lists 591 entries and their compatibility names. For example, `/review-agent` selects the read-only workflow in `code-review`. A short native listing may omit a command. Run `node ~/.agents/scripts/skill-router.js --query "/review-agent"` to resolve it directly.
+
+Each skill lives in `skills/<folder>/`. For merged entries, keep the original authors’ files under `sources/` and update only the entry point to explain how to combine them. Run `python scripts/index_skills.py` after changes. The installer backs up matching legacy entries under `~/.agents/backups/` and leaves customized copies in place. Older separate library directories are no longer indexed.
+
+The ten [TStack workflows](https://github.com/t3dotgg/tstack/tree/b4260d887cf22bd26617cdf86847138577d46414/skills) ship with the active library. For `council`, `file-pr`, `leaving-pr-comments`, and `sol-loop`, update `sources/upstream.md` while preserving the wrapper and `sources/previous.md`. Outside T3 Code, `babysit-pr` uses Python 3 and the GitHub CLI.
+
+- **591 Unified Skills (`skills/<folder>`):** Installed into `~/.agents/skills/<folder>`, all equally available across hosts with on-demand routing (index at [`skills/INDEX.md`](./skills/INDEX.md)):
+  - Claude Code junctions/symlinks skills into `~/.claude/skills/` (skipping enabled native plugin/synced duplicates) and marks them `user-invocable-only` in `skillOverrides`.
+  - Codex & T3 Code keep all skills enabled (removing any legacy `# BEGIN MANAGED SKILLS` disabled block).
   - Antigravity links `~/.gemini/config/skills` + `skills.json` + T3 Code Antigravity profiles.
   - OpenCode reads skills on demand via `hooks/opencode/skill-router.ts`.
-- **334 Top-Level Archived Hermes Skills (`skills-archive/hermes/`):** Installed by default into `~/.agents/skills-archive/hermes/` (skip with `--skip-archive`). They add **0 baseline prompt tokens** and are loaded **on demand** in two ways:
-  1. **Skill router on-demand activation:** Explicit mentions (for example `use ast-grep` or `/gsd-debug`) or targeted matching against the installed Hermes archive (omitted when `--skip-archive` is used).
-  2. **Manual index lookup:** Grep [`skills-archive/hermes/INDEX.md`](./skills-archive/hermes/INDEX.md) and read only the needed `SKILL.md`.
 
 ---
 
@@ -153,7 +153,7 @@ See [`docs/TOOLS-AND-PLUGINS.md`](./docs/TOOLS-AND-PLUGINS.md) for install comma
 - **`ai-workflow` ([AI Workflow V3](https://github.com/Taki7980/Ai-workflow-V3)):** Context engine + `shared-context` MCP (`~/.agents/shared-context`). Per-repo setup: `ai-workflow setup && ai-workflow graph sync`.
 - **`code-review-graph` (CRG):** Persistent Tree-sitter AST knowledge graph (`uv tool install code-review-graph` or `pip install code-review-graph`).
 - **`codegraph` (`@colbymchenry/codegraph`):** Structural symbol-graph MCP (`npm install -g @colbymchenry/codegraph`).
-- **`ast-grep`:** Structural AST search/rewrite CLI used by the archived `ast-grep` skill (`use ast-grep` when installed).
+- **`ast-grep`:** Structural AST search/rewrite CLI used by `skills/ast-grep` (`use ast-grep` when installed).
 - **`nlm` (`notebooklm-mcp-cli`) & `agent-browser`:** Required only if you use `skills/notebooklm` or `skills/agent-browser`.
 
 ### 3. Optional T3 Code & Windows Tray Setup
@@ -169,9 +169,9 @@ Set up my AI agent system from https://github.com/Taki7980/agent-system.git.
 
 1. Clone or update the repo at `~/agent-system` and verify Node.js >= 18 (`node --version`).
 2. Read `~/agent-system/docs/TOKEN-OPTIMIZATION.md`, `ACCURACY-AND-PRECISION.md`, `SKILL-ROUTER.md`, `T3-CODE-SETUP.md`, and `TOOLS-AND-PLUGINS.md`.
-3. Preview the install with `cd ~/agent-system && node install.mjs --dry-run` (use `--tools=...` or `--skip-archive` only if I ask).
+3. Preview the install with `cd ~/agent-system && node install.mjs --dry-run` (use `--tools=...` or `--skip-skills` only if I ask).
 4. Optionally check/install companion CLIs (`rtk`, `ai-workflow`, `code-review-graph`, `codegraph`, `ast-grep`) — continue cleanly if any optional tool is skipped or needs login. Never run bare `cargo install rtk`.
-5. Run `node install.mjs` (backs up modified configs into `~/.agents/backups/`, installs 269 active skills + 334 top-level Hermes skills by default, wires rules, v5 router, hooks, memory scripts, 15 profiles, and merges tool configs).
+5. Run `node install.mjs` (backs up modified configs into `~/.agents/backups/`, installs 591 unified skills to `~/.agents/skills/<folder>`, wires rules, v5 router, hooks, memory scripts, 15 profiles, and merges tool configs).
 6. If OpenCode is used and `~/.config/opencode/package.json` exists, run `cd ~/.config/opencode && npm install` manually so OpenCode plugins resolve `@opencode-ai/plugin`.
 7. Verify with `node verify.mjs` and `node --test tests/*.test.mjs`, and report installed counts, detected vs missing optional CLIs, and any tool needing a restart.
 ````
@@ -182,9 +182,9 @@ Set up my AI agent system from https://github.com/Taki7980/agent-system.git.
 
 - **`Invalid JSON in existing <file>` during `install.mjs`:** An existing config file (e.g. `~/.claude/settings.json` or `~/.claude.json`) has malformed JSON. Fix the JSON syntax (remove trailing commas/comments) or back it up manually and run with `--force-configs`.
 - **OpenCode did not overwrite `opencode.jsonc` / plugin import error:** When an existing `opencode.jsonc` differs from the template, `install.mjs` leaves yours untouched and writes `~/.config/opencode/opencode.agent-system.jsonc` so you can merge safely. Run `cd ~/.config/opencode && npm install` if `@opencode-ai/plugin` is missing.
-- **`verify.mjs` fails after a minimal `--tools=...` or `--skip-archive` install:** Pass the same subset flags to `verify.mjs` (for example, `node verify.mjs --tools=claude --skip-archive`).
+- **`verify.mjs` fails after a minimal `--tools=...` or `--skip-skills` install:** Pass the same subset flags to `verify.mjs` (for example, `node verify.mjs --tools=claude --skip-skills`).
 - **Missing `rtk`, `ai-workflow`, or `codegraph` warnings:** All three are optional. `install.mjs` omits RTK hooks (unless `--force-rtk`) and skips registering missing MCP servers in `~/.claude.json` (unless `--force-configs`). Install the CLI later and re-run `node install.mjs`.
-- **Archived skill not routing (`use ast-grep`, `/gsd-debug`):** If you previously ran with `--skip-archive`, `~/.agents/skills-archive/hermes/` is absent. Re-run `node install.mjs` without `--skip-archive` (or pass `verify.mjs` without `--skip-archive`).
+- **Skill not routing (`use ast-grep`, `/gsd-debug`):** If you previously ran with `--skip-skills`, `~/.agents/skills/` is absent. Re-run `node install.mjs` without `--skip-skills` (or pass `verify.mjs` without `--skip-skills`).
 - **Windows PowerShell & RTK caveats:** `install.mjs` uses NTFS directory junctions (no Developer Mode required) and hardlinks with copy fallback. In PowerShell, never run `rtk ls`, `rtk grep`, `rtk wc`, or `rtk tree` (they require POSIX tools); use `rtk proxy <cmd>` whenever exact/uncompressed output is needed.
 - **Claude Code using `ANTHROPIC_API_KEY` instead of Pro/Max subscription:** Add `"ANTHROPIC_API_KEY": ""` under `"env"` in `~/.claude/settings.json`.
 
@@ -202,16 +202,15 @@ agent-system/
 │   ├── claude/                 # skill-router.js shim, statusline.js, caveman-statusline.ps1, adhd-activate.js, adhd-rules.md
 │   └── opencode/               # rtk.ts and skill-router.ts plugins
 ├── memory/                     # memory-recall.js, memory-capture.js, memory-guard.js
-├── scripts/                    # link-agents.ps1, link-agents.sh, rtk-antigravity-hook.js, token-audit.js, index_skill_archive.py, nlm_auth_refresh.py
+├── scripts/                    # link-agents.ps1, link-agents.sh, rtk-antigravity-hook.js, token-audit.js, index_skills.py, nlm_auth_refresh.py
 ├── profiles/                   # 15 specialist agent role contracts (root-router, orchestrator, judge, testing, etc.)
 ├── configs/                    # Portable sanitized configs for Claude Code, Codex, OpenCode, T3 Code, Gemini/Antigravity (dev-efficiency), RTK
 ├── docs/                       # Playbooks for token optimization, accuracy/precision, skill router, T3 Code, companion CLIs
-├── skills/                     # 269 active canonical skills
-└── skills-archive/hermes/      # 334 top-level archived Hermes skills + INDEX.md
+└── skills/                     # 591 unified canonical skills + INDEX.md
 ```
 
 ---
 
 ## License
 
-Scripts, configs, hooks, router, and documentation in this repository are licensed under the [MIT License](./LICENSE). Bundled skills under `skills/` and `skills-archive/` retain their respective upstream licenses.
+Scripts, configs, hooks, router, and documentation in this repository are licensed under the [MIT License](./LICENSE). Bundled skills under `skills/` retain their respective upstream licenses.

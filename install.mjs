@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { collectNativeClaudePluginSkills } from './scripts/claude-skills.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -15,7 +16,6 @@ const ALL_TOOLS = ['claude', 'codex', 'opencode', 't3', 'gemini', 'rtk'];
 function parseArgs(argv) {
   const opts = {
     dryRun: false,
-    skipArchive: false,
     skipSkills: false,
     forceConfigs: false,
     forceRtk: false,
@@ -25,7 +25,6 @@ function parseArgs(argv) {
   };
   for (const arg of argv) {
     if (arg === '--dry-run') opts.dryRun = true;
-    else if (arg === '--skip-archive') opts.skipArchive = true;
     else if (arg === '--skip-skills') opts.skipSkills = true;
     else if (arg === '--force-configs') opts.forceConfigs = true;
     else if (arg === '--force-rtk') opts.forceRtk = true;
@@ -47,7 +46,6 @@ function parseArgs(argv) {
     } else if (arg === '--help' || arg === '-h') {
       console.log(`Usage: node install.mjs [options]
   --dry-run         Log planned changes without writing files
-  --skip-archive    Skip copying the 334 archived Hermes skills
   --skip-skills     Skip copying skills (rules, router, hooks, profiles, configs only)
   --tools=...       Comma-separated subset of: ${ALL_TOOLS.join(',')} (default: all)
   --force-configs   Overwrite existing tool configs instead of merging (backups saved)
@@ -114,6 +112,41 @@ function copyFileSafe(src, dst, opts) {
   return writeTextFile(dst, fs.readFileSync(src, 'utf8'), opts);
 }
 
+// Retire old entry points only when the installed files still match their preserved sources.
+function migrateMergedSkills(skillsDir, dryRun, warnings) {
+  const library = path.join(REPO_ROOT, 'skills');
+  for (const skill of fs.readdirSync(library)) {
+    const sources = path.join(library, skill, 'sources');
+    if (!fs.existsSync(sources)) continue;
+    for (const alias of fs.readdirSync(sources)) {
+      const original = path.join(sources, alias, 'original.md');
+      const old = path.join(skillsDir, alias);
+      if (!fs.existsSync(original) || !fs.existsSync(old)) continue;
+      if (!fs.lstatSync(old).isDirectory() || !matchesOriginal(old, path.dirname(original))) {
+        warnings.push(`Keeping customized skill at ${old} (also available via ${skill})`);
+        continue;
+      }
+      const backup = path.join(BACKUP_DIR, 'merged-skills', alias);
+      console.log(`${dryRun ? '[dry-run] ' : ''}Backup merged skill ${old} -> ${backup}`);
+      if (!dryRun) {
+        fs.mkdirSync(path.dirname(backup), { recursive: true });
+        fs.renameSync(old, backup);
+      }
+    }
+  }
+}
+
+function matchesOriginal(dir, source, root = true) {
+  if (root && !fs.existsSync(path.join(dir, 'SKILL.md'))) return false;
+  return fs.readdirSync(dir, { withFileTypes: true }).every(entry => {
+    const file = path.join(dir, entry.name);
+    const ref = path.join(source, root && entry.name === 'SKILL.md' ? 'original.md' : entry.name);
+    if (!fs.existsSync(ref)) return false;
+    if (entry.isDirectory()) return fs.statSync(ref).isDirectory() && matchesOriginal(file, ref, false);
+    return entry.isFile() && fs.statSync(ref).isFile() && fs.readFileSync(file).equals(fs.readFileSync(ref));
+  });
+}
+
 function copyDirAdditive(srcDir, dstDir, { dryRun, backup = false } = {}) {
   let copied = 0;
   function walk(s, d) {
@@ -131,7 +164,14 @@ function copyDirAdditive(srcDir, dstDir, { dryRun, backup = false } = {}) {
             if (fs.lstatSync(dp).isFile() && sha256(fs.readFileSync(dp)) === sha256(buf)) same = true;
           } catch {}
         }
-        if (same) continue;
+        if (same) {
+          // Upgrades can add execute permission without changing the script contents.
+          if (!dryRun && process.platform !== 'win32' && (fs.statSync(sp).mode & 0o100)) {
+            const mode = fs.statSync(dp).mode;
+            if (!(mode & 0o100)) fs.chmodSync(dp, mode | 0o100);
+          }
+          continue;
+        }
         if (backup && fs.existsSync(dp)) backupFile(dp, dryRun);
         if (!dryRun) {
           fs.mkdirSync(path.dirname(dp), { recursive: true });
@@ -288,54 +328,11 @@ function linkRulesTarget(srcRules, dstRules, dryRun) {
   }
 }
 
-function collectNativeClaudePluginSkills() {
-  const roots = [path.join(HOME_DIR, '.claude', 'skills', 'synced')];
-  const claudeSettingsPath = path.join(HOME_DIR, '.claude', 'settings.json');
-  let enabledPluginIds = null;
-  if (fs.existsSync(claudeSettingsPath)) {
-    try {
-      const enabledMap = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8')).enabledPlugins;
-      if (enabledMap && typeof enabledMap === 'object') {
-        enabledPluginIds = new Set(Object.entries(enabledMap).filter(([, v]) => v === true).map(([k]) => k));
-      }
-    } catch {}
-  }
-  const pluginsFile = path.join(HOME_DIR, '.claude', 'plugins', 'installed_plugins.json');
-  if (fs.existsSync(pluginsFile)) {
-    try {
-      const data = JSON.parse(fs.readFileSync(pluginsFile, 'utf8'));
-      for (const [pluginId, entryList] of Object.entries(data.plugins || {})) {
-        if (enabledPluginIds !== null && !enabledPluginIds.has(pluginId)) continue;
-        const arr = Array.isArray(entryList) ? entryList : [entryList];
-        for (const e of arr) {
-          if (e?.installPath) roots.push(e.installPath);
-        }
-      }
-    } catch {}
-  }
-  const names = new Set();
-  function walk(dir) {
-    if (!fs.existsSync(dir)) return;
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name === '.staging') continue;
-      const p = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(p);
-      else if (entry.isFile() && entry.name === 'SKILL.md') {
-        const head = fs.readFileSync(p, 'utf8').slice(0, 2048);
-        const m = head.match(/^name:\s*["']?([^"'\s]+)/m);
-        names.add(m ? m[1] : path.basename(path.dirname(p)));
-      }
-    }
-  }
-  roots.forEach(walk);
-  return names;
-}
-
-function linkSkillsToClaude(dryRun, skipSkills) {
+function linkSkillsToClaude(dryRun, skipSkills, enabledPlugins) {
   const srcSkills = path.join(HOME_DIR, '.agents', 'skills');
   const claudeSkills = path.join(HOME_DIR, '.claude', 'skills');
   ensureDir(claudeSkills, dryRun);
-  const native = collectNativeClaudePluginSkills();
+  const native = collectNativeClaudePluginSkills(HOME_DIR, enabledPlugins);
   let unlinked = 0;
   if (fs.existsSync(claudeSkills)) {
     for (const entry of fs.readdirSync(claudeSkills, { withFileTypes: true })) {
@@ -593,14 +590,11 @@ function main() {
     linkRulesTarget(opts.dryRun && !fs.existsSync(rulesDst) ? rulesSrc : rulesDst, path.join(HOME_DIR, '.gemini', 'config', 'plugins', 'dev-efficiency', 'rules', 'AGENTS.md'), opts.dryRun);
   }
 
-  // 2. Skills + Archive
+  // 2. Skills
   let activeFilesCopied = 0;
-  let archiveFilesCopied = 0;
   if (!opts.skipSkills) {
     activeFilesCopied = copyDirAdditive(path.join(REPO_ROOT, 'skills'), path.join(agentsDir, 'skills'), { dryRun: opts.dryRun, backup: true });
-    if (!opts.skipArchive) {
-      archiveFilesCopied = copyDirAdditive(path.join(REPO_ROOT, 'skills-archive', 'hermes'), path.join(agentsDir, 'skills-archive', 'hermes'), { dryRun: opts.dryRun, backup: true });
-    }
+    migrateMergedSkills(path.join(agentsDir, 'skills'), opts.dryRun, warnings);
   }
 
   // 3. Router v5, Claude Shim, Hooks, Memory, Scripts, Profiles, Shared-context dir
@@ -628,11 +622,7 @@ function main() {
   copyDirAdditive(path.join(REPO_ROOT, 'profiles'), path.join(agentsDir, 'profiles'), { dryRun: opts.dryRun, backup: true });
   ensureDir(path.join(agentsDir, 'shared-context'), opts.dryRun);
 
-  // 4. Link active skills into ~/.claude/skills
   let linkStats = { linked: 0, unlinked: 0, skipped: [] };
-  if (opts.tools.has('claude')) {
-    linkStats = linkSkillsToClaude(opts.dryRun, opts.skipSkills);
-  }
 
   // 5. Tool Configs
   if (!hasRtk && !opts.forceRtk && (opts.tools.has('claude') || opts.tools.has('codex'))) {
@@ -694,6 +684,8 @@ function main() {
       }
     }
     writeTextFile(claudeSettingsPath, JSON.stringify(mergedSettings, null, 2) + '\n', { dryRun: opts.dryRun });
+
+    if (!opts.skipSkills) linkStats = linkSkillsToClaude(opts.dryRun, opts.skipSkills, mergedSettings.enabledPlugins);
 
     // Merge MCP servers into ~/.claude.json without touching auth/project keys
     const mcpTmpl = JSON.parse(expandTemplate(fs.readFileSync(path.join(REPO_ROOT, 'configs', 'claude', 'mcp-servers.json'), 'utf8'), vars));
@@ -858,7 +850,7 @@ function main() {
   }
 
   console.log(`\nSummary:`);
-  console.log(`- Active skill files synced: ${activeFilesCopied}; Archive files synced: ${archiveFilesCopied}`);
+  console.log(`- Skill files synced: ${activeFilesCopied}`);
   if (opts.tools.has('claude')) {
     console.log(`- Claude skill links: ${linkStats.linked} added, ${linkStats.unlinked} cleaned, ${linkStats.skipped.length} native plugin overrides kept`);
   }
@@ -876,7 +868,6 @@ function main() {
   console.log('\nRunning verification...');
   const verifyArgs = [path.join(REPO_ROOT, 'verify.mjs')];
   if (opts.skipSkills) verifyArgs.push('--skip-skills');
-  if (opts.skipArchive) verifyArgs.push('--skip-archive');
   verifyArgs.push(`--tools=${[...opts.tools].join(',')}`);
   const res = spawnSync(process.execPath, verifyArgs, {
     stdio: 'inherit',

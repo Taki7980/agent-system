@@ -4,23 +4,28 @@ This setup cuts token waste across prompt overhead, tool output, research ingest
 
 ## 1. On-Demand Skill Discovery (`router/skill-router.js` v5 + Claude `skillOverrides` + Multi-Provider Linking)
 
-Shipping 269 active skill descriptions in every system prompt costs tens of thousands of tokens on every turn before you type a word.
+Startup cost depends on the host. A catalog can include skill names, paths and descriptions before the agent opens a single instruction file. Keep the catalog small and load the original instructions only when needed.
+
+The [Codex configuration reference](https://developers.openai.com/codex/config-reference/) documents the skill catalog budget. [Claude Code](https://code.claude.com/docs/en/how-claude-code-works) also distinguishes discovery metadata from loaded instructions. [SkillsBench](https://arxiv.org/abs/2602.12670) evaluates skill quality on 86 tasks. Use task-level checks alongside token measurements.
+
+For the ten TStack slash commands on Windows, the previous router hints totaled 340 tokens with the o200k_base tokenizer. The shorter hints totaled 190 tokens with identical paths. This measures only the injected hints. Model instructions, tools, history, native listings and skill bodies have separate costs. Run `node ~/.agents/scripts/token-audit.js --env` for the configured budget and estimated metadata size. Use provider usage reports to measure actual requests.
 
 - **Claude Code (`configs/claude/settings.json` + `link-agents`):**
   - `skillListingMaxDescChars: 120` caps any remaining description length.
   - `disableBundledSkills: true` stops built-in skill catalogs from loading.
-  - `skillOverrides` marks all 269 active library skills as `user-invocable-only` (`unhiddenLibSkills=0`), automatically kept in sync by `link-agents.ps1` / `link-agents.sh` and `install.mjs`, while linking all library skills (skipping only enabled native plugin & synced duplicates).
+  - `skillOverrides` marks all 591 library skills as `user-invocable-only` (`unhiddenLibSkills=0`), automatically kept in sync by `link-agents.ps1` / `link-agents.sh` and `install.mjs`, while linking all library skills (skipping only enabled native plugin & synced duplicates).
 - **Codex (`configs/codex/config.toml` + `link-agents`):**
-  - `link-agents.ps1`, `link-agents.sh`, and `install.mjs` remove any legacy `# BEGIN MANAGED SKILLS` disabled block so all 269 active library skills stay directly accessible in Codex & T3 Code, while the `UserPromptSubmit` hook routes the exact skill(s) per prompt.
+  - The installer sets `[skills] max_context_tokens = 512` for the automatic catalog when the template supplies the skills section. Existing user sections take precedence. A shortened listing can omit names. Use the router or the index for complete discovery.
+  - `link-agents.ps1`, `link-agents.sh`, and `install.mjs` remove any legacy `# BEGIN MANAGED SKILLS` disabled block so all 591 library skills stay directly accessible in Codex & T3 Code, while the `UserPromptSubmit` hook routes the exact skill(s) per prompt.
 - **OpenCode (`hooks/opencode/skill-router.ts`):**
   - Rewrites `skill` tool description to point directly to `~/.agents/skills/<name>/SKILL.md` and injects matched skills per prompt via `chat.message`.
 - **Antigravity (`configs/gemini/plugins/dev-efficiency/` + `link-agents`):**
   - `PreInvocation` runs `skill-router.js --antigravity` once on the initial prompt (`invocationNum === 0`).
   - `link-agents` and `install.mjs` link `~/.gemini/config/skills -> ~/.agents/skills`, write `~/.gemini/config/skills.json`, and mirror both + `dev-efficiency` into every T3 Code Antigravity profile under `~/.t3/userdata/providers/antigravity/*/config`.
-- **Cold archive (`skills-archive/hermes/`, 334 top-level skills):**
-  - 334 top-level specialized Hermes skills are installed by default to `~/.agents/skills-archive/hermes/` (pass `--skip-archive` to `install.mjs` to omit them) outside the active skill folders, adding **0 baseline tokens**. They activate on demand via explicit router mentions (e.g., `use ast-grep`, `/gsd-debug`), targeted matching, or manual lookup in `INDEX.md`.
+- **Unified skill library (`skills/<folder>`, 591 skills):**
+  - All 591 unified skills are installed to `~/.agents/skills/<folder>` (pass `--skip-skills` to `install.mjs` to omit them), with direct router activation or manual lookup in `skills/INDEX.md`. Search the index for the relevant name instead of sending the entire index to a model.
 - **Dynamic per-prompt injection (`router/skill-router.js` v5):**
-  - Indexes `~/.agents/skills`, extra provider roots (explicit-only), archived Hermes skills on demand (when not skipped with `--skip-archive`), and workspace overrides in a fast-stat/TTL-cached `index-v5.json` with precomputed BM25 stats; strips code blocks/stack traces/negations, filters pure definitional questions, guards generic single-word names against false positives, deduplicates conflict groups, applies workspace repo boosts, and injects at most `MAX = 2` automatic skill pointers per prompt (**0 tokens** on trivial prompts; explicit mentions bypass `MAX = 2`).
+  - Indexes `~/.agents/skills`, extra provider roots (explicit-only), and workspace overrides in a fast-stat/TTL-cached `index-v5.json` with precomputed BM25 stats; strips code blocks/stack traces/negations, filters pure definitional questions, guards generic single-word names against false positives, deduplicates conflict groups, applies workspace repo boosts, and injects at most `MAX = 2` automatic skill pointers per prompt (**0 tokens** on trivial prompts; explicit mentions bypass `MAX = 2`).
 
 ## 2. Shell Output Compression (`rtk-ai/rtk`)
 
@@ -68,7 +73,7 @@ Every unused feature enabled by default adds recurring tokens on every turn:
 Instead of reading whole files or pasting web docs into context:
 
 - **AI Workflow V3 (`Taki7980/Ai-workflow-V3`):** Go-first control plane and MCP server (`brief`, `context`, `route`, `search`, `compress`, `verify`, `memory`, `replay`) configured globally for `shared-context` (`--root ~/.agents/shared-context mcp`) and per project via `.mcp.json` in repos with `ai-workspace/`. Uses deterministic lane/risk routing, BM25 + file-level + git change-history symbol ranking, hard context budgets, one-line `co_changed_files` reminders, and `compress` output bounding to return targeted symbol windows instead of wide file dumps.
-- **Code Review Graph (`code-review-graph` / CRG):** Persistent incremental Tree-sitter AST knowledge graph (`build`, `update`, `query callers_of/callees_of/tests_for`, `impact`, `detect-changes`, `dead-code`; skill at `skills-archive/hermes/code-review-graph/SKILL.md`). Replaces recursive greps and multi-file reads for dependency/caller/impact lookup, and integrates directly into AI Workflow V3 via `ai-workflow graph sync` (with freshness checks so stale graphs are rejected).
+- **Code Review Graph (`code-review-graph` / CRG):** Persistent incremental Tree-sitter AST knowledge graph (`build`, `update`, `query callers_of/callees_of/tests_for`, `impact`, `detect-changes`, `dead-code`; skill at `skills/code-review-graph/SKILL.md`). Replaces recursive greps and multi-file reads for dependency/caller/impact lookup, and integrates directly into AI Workflow V3 via `ai-workflow graph sync` (with freshness checks so stale graphs are rejected).
 - **`codegraph` MCP (`@colbymchenry/codegraph`):** Lightweight symbol-definition and caller MCP server configured across Claude Code, Codex, and OpenCode.
 - **Shared memory (`memory/` + `shared-context` MCP):**
   - `memory/memory-recall.js`: Deterministic `UserPromptSubmit` hook scoring `memory.jsonl` against prompt terms + project folder name, capped at `MAX_CHARS = 1200` (0 LLM calls, 0 tokens if nothing matches).

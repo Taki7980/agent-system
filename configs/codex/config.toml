@@ -2,6 +2,9 @@ model_reasoning_effort = "medium"
 project_doc_fallback_filenames = ["CLAUDE.md"]
 approvals_reviewer = "auto_review"
 
+[skills]
+max_context_tokens = 512
+
 [tui]
 status_line = ["model-with-reasoning", "context-used", "context-window-size", "used-tokens", "five-hour-limit", "weekly-limit", "git-branch"]
 terminal_title = ["spinner", "project", "model", "status", "task-progress"]

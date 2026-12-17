@@ -45,7 +45,7 @@ function envAudit() {
   for (const n of skills) {
     const txt = fs.readFileSync(path.join(skillsDir, n, 'SKILL.md'), 'utf8');
     const m = txt.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-    if (m) fmBytes += m[1].length;
+    if (m) fmBytes += Buffer.byteLength(m[1], 'utf8');
   }
   console.log(`\nSkills library: ${skills.length} skills (raw frontmatter if unhidden: ${fmBytes}B ~${Math.round(fmBytes / 4)} tok)`);
 
@@ -67,6 +67,8 @@ function envAudit() {
   try {
     const toml = fs.readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8');
     const disabledMatches = toml.match(/enabled\s*=\s*false/g) || [];
+    const budget = toml.match(/^\[skills\]\s*\r?\n([^[]*)/m)?.[1].match(/^max_context_tokens\s*=\s*(\d+)/m)?.[1];
+    console.log(`Codex skill catalog budget: ${budget || 'provider default'} tokens (excludes loaded instructions)`);
     const skillPaths = [...toml.matchAll(/path\s*=\s*'([^']+)'/g)].map((m) => m[1]);
     const libDisabled = skills.filter((n) => skillPaths.some((p) => p.endsWith(`\\${n}\\SKILL.md`) || p.endsWith(`/${n}/SKILL.md`)));
     const mcps = [...toml.matchAll(/^\[mcp_servers\.([^\]]+)\]/gm)].map((m) => m[1]);

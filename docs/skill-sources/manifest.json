@@ -1,11 +1,11 @@
 {
-  "tstack_commit": "1b7c50ecfdd85154180fa0282a75a7f635ea451e",
+  "tstack_commit": "b4260d887cf22bd26617cdf86847138577d46414",
   "pstack_commit": "67f6abcbeaa4b549c30f7fd7074424b3f747dcab",
   "skills": [
     {
       "name": "babysit-pr",
       "source": "tstack",
-      "sha256": "5d5e75e8160db887ba4bdea785314c215e3169b745b858390bcefa2067a0b8f0",
+      "sha256": "231263c93c918b770a43afc2b74dcb6d58b3e4f74e8da463ce97a13c2ea4b02a",
       "merged": false
     },
     {
@@ -17,7 +17,7 @@
     {
       "name": "council",
       "source": "tstack",
-      "sha256": "9cb043d091a26abb8245a7bce5fbb6a7feb935c20a90e470b1a1b805e3240543",
+      "sha256": "303222e4dd05e21792b2011f11651f061e37aa302788cbe0059f1d471ec17d8a",
       "merged": true
     },
     {
@@ -29,13 +29,13 @@
     {
       "name": "full-send",
       "source": "tstack",
-      "sha256": "6f77f8e3ba8423697de47fe911100cb63c845a0b4bffb7ae4cc408f786f4178f",
+      "sha256": "94d0cb5bfb93e48d773121b7d09e71644113299d54691953d59a1ea6b93e797a",
       "merged": false
     },
     {
       "name": "full-stop",
       "source": "tstack",
-      "sha256": "991dc879912b5de90c7be5e5a3eb34bb2cf56f9d941a3b286ccfeff2b25cd46c",
+      "sha256": "ddbc952e71fc9509e5abb2c11ab0440c0a544776bc44fdf1b540d38d6b0e545e",
       "merged": false
     },
     {
@@ -47,13 +47,13 @@
     {
       "name": "modernize",
       "source": "tstack",
-      "sha256": "b03089d6ffb999db1e4f6731995862f42d4ebc09a2d08d659f69adde2c3eeba9",
+      "sha256": "09ec9b83d021f3fe2a9f1e1cdd6432c34d1e1889950d66998e8d60a1d1f7f056",
       "merged": false
     },
     {
       "name": "sol-loop",
       "source": "tstack",
-      "sha256": "b63f3f54f481a1cbbc14c51837030ef467cf0c0cd4871efc3546a0c9e2fa06b0",
+      "sha256": "d0da64dae1d675f6c79bb1c7a310f9cccc13f146896fc5b1fb0283616b01db59",
       "merged": true
     },
     {

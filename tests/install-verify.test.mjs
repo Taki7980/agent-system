@@ -80,7 +80,7 @@ test('fresh default install + verify succeeds in isolated temp home with spaces'
       assert.equal(sha256File(target), expectedHash, `AGENTS.md hash mismatch at ${target}`);
     }
 
-    // Active skills + Hermes archive + Claude skill links
+    // Library + Claude skill links
     const repoSkills = listSkillDirs(path.join(REPO_ROOT, 'skills'));
     const installedSkills = listSkillDirs(path.join(iso.homeDir, '.agents', 'skills'));
     assert.ok(installedSkills.length >= repoSkills.length);
@@ -88,12 +88,9 @@ test('fresh default install + verify succeeds in isolated temp home with spaces'
       assert.ok(installedSkills.includes(s), `Missing installed skill: ${s}`);
     }
 
-    const archiveDir = path.join(iso.homeDir, '.agents', 'skills-archive', 'hermes');
-    assert.ok(fs.existsSync(path.join(archiveDir, 'INDEX.md')));
-    const archiveSkills = listSkillDirs(archiveDir);
-    assert.ok(archiveSkills.length >= 334, `Expected >= 334 Hermes skills, found ${archiveSkills.length}`);
-    assert.ok(archiveSkills.includes('ast-grep'));
-    assert.ok(archiveSkills.includes('debug'));
+    assert.ok(fs.existsSync(path.join(iso.homeDir, '.agents', 'skills', 'INDEX.md')));
+    assert.ok(installedSkills.includes('ast-grep'));
+    assert.ok(installedSkills.includes('debug'));
 
     const claudeSkills = listSkillDirs(path.join(iso.homeDir, '.claude', 'skills'));
     assert.deepEqual(claudeSkills, repoSkills);
@@ -149,6 +146,20 @@ test('repeat install preserves user config across tools without --force-configs'
     const first = runNode(INSTALL_SCRIPT, [], { env: iso.env });
     assert.equal(first.status, 0, `first install failed: ${first.stderr || first.stdout}`);
 
+    const library = path.join(iso.homeDir, '.agents', 'skills');
+    for (const alias of ['yeet', 'gh-fix-ci']) {
+      fs.mkdirSync(path.join(library, alias));
+      fs.copyFileSync(path.join(library, 'github', 'sources', alias, 'original.md'), path.join(library, alias, 'SKILL.md'));
+    }
+    fs.writeFileSync(path.join(library, 'gh-fix-ci', 'local.txt'), 'custom');
+    const pluginDir = path.join(iso.homeDir, '.claude', 'plugins');
+    const installPath = path.join(pluginDir, 'cache', 'humanizer');
+    fs.mkdirSync(installPath, { recursive: true });
+    fs.writeFileSync(path.join(installPath, 'SKILL.md'), '---\nname: humanizer\n---\n');
+    fs.writeFileSync(path.join(pluginDir, 'installed_plugins.json'), JSON.stringify({
+      plugins: { 'humanizer@humanizer': [{ installPath }] },
+    }));
+
     // 1. Customize ~/.agents/preferences.md
     const prefsPath = path.join(iso.homeDir, '.agents', 'preferences.md');
     const customPrefs = '# User Custom Preferences\npreferred_name = Test Engineer\nkeep_custom = true\n';
@@ -157,6 +168,7 @@ test('repeat install preserves user config across tools without --force-configs'
     // 2. Customize ~/.claude/settings.json & ~/.claude.json
     const claudeSettingsPath = path.join(iso.homeDir, '.claude', 'settings.json');
     const claudeSettings = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'));
+    claudeSettings.enabledPlugins['humanizer@humanizer'] = true;
     claudeSettings.env = { ...(claudeSettings.env || {}), USER_CUSTOM_ENV: 'preserve-me' };
     claudeSettings.permissions = claudeSettings.permissions || {};
     claudeSettings.permissions.allow = [...(claudeSettings.permissions.allow || []), 'Bash(echo user-custom *)'];
@@ -182,6 +194,7 @@ test('repeat install preserves user config across tools without --force-configs'
 
     // 3. Customize ~/.codex/config.toml & ~/.codex/hooks.json
     const codexTomlPath = path.join(iso.homeDir, '.codex', 'config.toml');
+    assert.match(fs.readFileSync(codexTomlPath, 'utf8'), /\[skills\]\s+max_context_tokens = 512/);
     const customToml =
       'user_custom_flag = true\n\n' +
       fs.readFileSync(codexTomlPath, 'utf8') +
@@ -226,11 +239,18 @@ test('repeat install preserves user config across tools without --force-configs'
     const customRtk = fs.readFileSync(rtkFiltersPath, 'utf8') + '\n# user custom rtk filter\n';
     fs.writeFileSync(rtkFiltersPath, customRtk);
 
+    const watcher = path.join(iso.homeDir, '.agents', 'skills', 'babysit-pr', 'scripts', 'pr-wait');
+    if (process.platform !== 'win32') fs.chmodSync(watcher, 0o644);
+
     // Run repeat install without --force-configs
     const second = runNode(INSTALL_SCRIPT, [], { env: iso.env });
     assert.equal(second.status, 0, `repeat install failed: ${second.stderr || second.stdout}`);
     assert.match(second.stdout, /Verification PASSED\./);
+    if (process.platform !== 'win32') fs.accessSync(watcher, fs.constants.X_OK);
 
+    assert.ok(fs.existsSync(path.join(iso.homeDir, '.claude', 'skills', 'humanizer', 'SKILL.md')));
+    assert.equal(fs.existsSync(path.join(library, 'yeet')), false);
+    assert.equal(fs.readFileSync(path.join(library, 'gh-fix-ci', 'local.txt'), 'utf8'), 'custom');
     // Verify all user customizations were preserved
     assert.equal(fs.readFileSync(prefsPath, 'utf8'), customPrefs);
 
@@ -311,11 +331,17 @@ test('verify detects missing active skill even when extra skills keep count abov
       );
     }
 
+    const supportFiles = ['council/sources/upstream.md', 'babysit-pr/scripts/pr-wait'];
+    for (const file of supportFiles) fs.unlinkSync(path.join(skillsDir, file));
+
     const afterCount = listSkillDirs(skillsDir).length;
     assert.ok(afterCount > repoCount, `expected ${afterCount} > ${repoCount}`);
 
     const verifyRes = runNode(VERIFY_SCRIPT, [], { env: iso.env });
     assert.notEqual(verifyRes.status, 0, 'verify.mjs must fail when a repo skill is missing even if extras exceed count');
+    for (const file of supportFiles) {
+      assert.ok((verifyRes.stdout + verifyRes.stderr).includes(path.normalize(file)), file);
+    }
     assert.match(
       `${verifyRes.stdout}\n${verifyRes.stderr}`,
       new RegExp(removedSkill),
@@ -326,22 +352,22 @@ test('verify detects missing active skill even when extra skills keep count abov
   }
 });
 
-test('--tools=codex --skip-archive installs codex without Claude shim or Hermes archive', () => {
+test('--tools=codex installs codex without Claude shim', () => {
   const iso = createIsolatedHome('agent-sys-codex-only-');
   try {
-    const installRes = runNode(INSTALL_SCRIPT, ['--tools=codex', '--skip-archive'], { env: iso.env });
+    const installRes = runNode(INSTALL_SCRIPT, ['--tools=codex'], { env: iso.env });
     assert.equal(
       installRes.status,
       0,
-      `install.mjs --tools=codex --skip-archive failed:\nSTDOUT:\n${installRes.stdout}\nSTDERR:\n${installRes.stderr}`
+      `install.mjs --tools=codex failed:\nSTDOUT:\n${installRes.stdout}\nSTDERR:\n${installRes.stderr}`
     );
     assert.match(installRes.stdout, /Verification PASSED\./);
 
-    const verifyRes = runNode(VERIFY_SCRIPT, ['--tools=codex', '--skip-archive'], { env: iso.env });
+    const verifyRes = runNode(VERIFY_SCRIPT, ['--tools=codex'], { env: iso.env });
     assert.equal(
       verifyRes.status,
       0,
-      `verify.mjs --tools=codex --skip-archive failed:\nSTDOUT:\n${verifyRes.stdout}\nSTDERR:\n${verifyRes.stderr}`
+      `verify.mjs --tools=codex failed:\nSTDOUT:\n${verifyRes.stdout}\nSTDERR:\n${verifyRes.stderr}`
     );
 
     // Codex files & canonical router present and synced
@@ -367,8 +393,8 @@ test('--tools=codex --skip-archive installs codex without Claude shim or Hermes 
       `Codex hooks.json must not reference Claude shim: ${JSON.stringify(userPromptCommands)}`
     );
 
-    // Active skills installed, archive skipped
-    assert.ok(listSkillDirs(path.join(iso.homeDir, '.agents', 'skills')).length >= 269);
+    const repoCount = listSkillDirs(path.join(REPO_ROOT, 'skills')).length;
+    assert.ok(listSkillDirs(path.join(iso.homeDir, '.agents', 'skills')).length === repoCount);
     assert.equal(fs.existsSync(path.join(iso.homeDir, '.agents', 'skills-archive')), false);
 
     // No Claude shim or Claude/other unselected tool directories created

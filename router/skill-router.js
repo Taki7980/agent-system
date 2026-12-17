@@ -1,5 +1,5 @@
 // Canonical skill router v5 for Claude Code, Codex, Antigravity, OpenCode, and CLI queries.
-// Indexes ~/.agents/skills + extra provider roots + ~/.agents/skills-archive/hermes (explicit/rules only) + workspace overrides
+// Indexes ~/.agents/skills + extra provider roots + workspace overrides
 // (disk cache index-v5.json isolated per AGENT_SYSTEM_HOME) and combines prompt sanitization, pure-question filtering,
 // weighted symptom rules, precomputed BM25, workspace tie-breaking, conflict-group dedup, explicit-mention guards,
 // and size-aware slot-2 gating (MAX=2).
@@ -11,13 +11,12 @@ const path = require('path');
 const HOME_DIR = path.resolve((process.env.AGENT_SYSTEM_HOME || '').trim() || os.homedir());
 const HOME_CACHE_KEY = crypto.createHash('sha1').update(process.platform === 'win32' ? HOME_DIR.toLowerCase() : HOME_DIR).digest('hex').slice(0, 12);
 const SKILLS = path.join(HOME_DIR, '.agents', 'skills');
-const ARCHIVE_HERMES = path.join(HOME_DIR, '.agents', 'skills-archive', 'hermes');
 const TMP_ROOT = path.join(os.tmpdir(), 'agent-skill-router', HOME_CACHE_KEY);
 const CACHE_FILE = path.join(TMP_ROOT, 'index-v5.json');
 const WS_CACHE_DIR = path.join(TMP_ROOT, 'ws-cache');
 const SESSION_DIR = path.join(TMP_ROOT, 'sessions');
 const PRUNE_MARKER = path.join(TMP_ROOT, '.last-prune');
-const CACHE_VERSION = 5;
+const CACHE_VERSION = 6;
 const CACHE_SCHEMA = 4;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -53,9 +52,9 @@ const CONFLICT_GROUPS = [
   ['create-verification-skill', 'maintain-verification-skill'],
   ['create-formal-verification-skill', 'maintain-formal-verification-skill', 'statechart'],
   ['impeccable', 'emil-design-eng', 'design-taste-frontend', 'design-taste-frontend-v1', 'high-end-visual-design', 'minimalist-ui', 'industrial-brutalist-ui', 'apple-design', 'gpt-taste', 'stitch-design-taste', 'redesign-existing-projects'],
-  ['review-agent', 'code-review', 'coderabbit-review', 'caveman-review', 'ponytail-review'],
-  ['diagnosing-bugs', 'investigate-first', 'surgical-patch'],
-  ['grilling', 'grill-me', 'batch-grill-me', 'grill-with-docs'],
+  ['code-review', 'coderabbit-review', 'caveman-review', 'ponytail-review'],
+  ['diagnosing-bugs', 'surgical-patch'],
+  ['grilling', 'grill-with-docs'],
   ['handoff', 'claude-handoff'],
   ['find-security-vulnerabilities-in-code', 'owasp-top-10-testing', 'api-security-testing', 'application-security-testing', 'web-app-penetration-testing', 'penetration-testing-with-strix', 'managed-pentesting-with-strix'],
   ['writing-for-agents', 'writing-great-skills', 'skill-creator'],
@@ -69,6 +68,11 @@ CONFLICT_GROUPS.forEach((group, idx) => {
 
 // Intent gates applied only to BM25 fuzzy matches (explicit mentions & rules bypass these).
 const AUTO_INTENT = {
+  'complete-milestone': /\bmilestones?\b/i,
+  'weekly-review-planning': /\bweekly (?:review|planning)\b/i,
+  'competitor-news-monitor': /\b(?:news|monitor|track|alerts?)\b/i,
+  'figma-create-new-file': /\bfigma\b/i,
+  undo: /\b(undo|revert|roll back)\b/i,
   'tdd': /\b(tdd|test[- ]driven|test[- ]first|red[- ]green|regression test)\b/i,
   'full-send': /\bfull[- ]send\b/i,
   'full-stop': /\bfull[- ]stop\b/i,
@@ -121,7 +125,7 @@ const AUTO_INTENT = {
   'ketchup': /\bketchup\b/i,
   'babysit-pr': /\b(watch|monitor|babysit)\b.*\b(pr|pull request)\b/i,
   'takeover': /\b(take over|takeover)\b/i,
-  'modernize': /\bmoderniz\w*\b.*\b(pr|pull request|branch)\b/i,
+  'modernize': /\bmoderniz\w*\b.*\b(pr|pull request|branch)\b|\brebase (?:(?:a|the|this|my|our) )?(?:pr|pull request)s?\b/i,
   'how': /\b(how does|how do|walkthrough|ownership|layering)\b/i,
   'technical-writing': /\b(technical writing|diataxis|developer documentation)\b/i,
   'typescript-best-practices': /\btypescript best practices\b/i,
@@ -255,6 +259,10 @@ function isSkipped(/* name, host */) {
 
 // Weighted multi-signal rules: [regex, skills, weight]. Higher weights reflect higher specificity.
 const WEIGHTED_RULES = [
+  [AUTO_INTENT['full-output-enforcement'], ['full-output-enforcement'], 16],
+  [/\b(?:add|build|create|design) (?:a |the )?dashboard\b/i, ['build-dashboard'], 16],
+  [/\b(?:write|draft|create) (?:a |the )?spec(?:ification)?\b/i, ['to-spec'], 16],
+  [AUTO_INTENT.modernize, ['modernize'], 18],
   [/\bfull send\b/i, ['full-send'], 20],
   [/\bfull stop\b/i, ['full-stop'], 21],
   [/\b(watch|monitor|babysit)\b.*\b(pr|pull request)\b/i, ['babysit-pr'], 18],
@@ -274,7 +282,7 @@ const WEIGHTED_RULES = [
 
   // Git, PRs & CI
   [/\bmerge conflicts?\b|\brebase conflicts?\b/i, ['resolving-merge-conflicts'], 18],
-  [/\b(ci|github actions?|workflow run|pipeline) (is |are )?(fail\w*|broken|red)\b|\bfix (the )?ci\b/i, ['gh-fix-ci'], 18],
+  [/\b(ci|github actions?|workflow run|pipeline) (is |are )?(fail\w*|broken|red)\b|\bfix (the )?ci\b/i, ['github'], 18],
   [/\b(pr|review) (comments?|threads?|feedback)\b/i, ['gh-address-comments'], 16],
   [/\b(open|file|create|raise|make) (a |the |my )?(pr|pull request)\b/i, ['file-pr'], 16],
   [/\bcommit message\b|\bwrite (a |the )?commit\b/i, ['caveman-commit'], 15],
@@ -342,7 +350,7 @@ const WEIGHTED_RULES = [
   [/\b(debug\w*|diagnos\w+|flaky|intermittent\w*|root cause|regression|crash\w*|find out why)\b/i, ['diagnosing-bugs'], 13],
   [/\b(domain model\w*|ubiquitous language)\b/i, ['domain-modeling'], 15],
   [/\b(refactor\w*|restructur\w+)\b/i, ['safe-refactor'], 14],
-  [/\breview (my |the |this )?(code|pr|diff|changes|branch|commit)\b|\bcode review\b/i, ['review-agent'], 15],
+  [/\breview (my |the |this )?(code|pr|diff|changes|branch|commit)\b|\bcode review\b/i, ['code-review'], 15],
   [/\b(kpis?|scorecard|wbr|mbr|qbr)\b/i, ['design-kpis', 'kpi-reporting'], 15],
   [/\b(csv|parquet|data quality)\b|(?<!golden |eval |evaluation |test )\bdataset\b/i, ['duckdb', 'analyze-data-quality'], 15],
   [/\b(charts?|plots?|data vi[sz]\w*|visuali[sz]e data)\b|(?<!code-review-|ast |knowledge |dependency |call |import |tree-sitter )\bgraphs?\b/i, ['visualize-data'], 15],
@@ -537,7 +545,9 @@ function collectSkillFilesFromRoot(rootDir, seenRealDirs, byName, opts = {}) {
             if (preferFrontmatterName && parsed.fm.name) skillName = parsed.fm.name;
           }
           const normKey = normSkillName(skillName);
-          const aliasList = [];
+          const aliasList = collectAliases && parsed?.fm.aliases
+            ? parsed.fm.aliases.split(',').map(alias => alias.trim()).filter(Boolean)
+            : [];
           if (collectAliases && parsed) {
             if (preferFrontmatterName && dirName && normSkillName(dirName) !== normKey) {
               aliasList.push(dirName);
@@ -580,7 +590,7 @@ function resolveUniqueAliases(byName) {
 }
 
 function buildGlobalSkillDocs(dir = SKILLS, useCache = true) {
-  const roots = dir === SKILLS ? [SKILLS, ...EXTRA_GLOBAL_ROOTS, ARCHIVE_HERMES] : [dir];
+  const roots = dir === SKILLS ? [SKILLS, ...EXTRA_GLOBAL_ROOTS] : [dir];
   const fastSig = useCache && dir === SKILLS ? computeFastSig(roots) : '';
   let cached = null;
   if (useCache && dir === SKILLS) {
@@ -608,13 +618,12 @@ function buildGlobalSkillDocs(dir = SKILLS, useCache = true) {
   let maxMtime = 0;
   for (let i = 0; i < roots.length; i++) {
     const isPrimary = i === 0;
-    const isArchive = dir === SKILLS && i === roots.length - 1;
     const m = collectSkillFilesFromRoot(roots[i], seenRealDirs, byName, {
       preferFrontmatterName: !isPrimary,
-      maxDepth: isPrimary ? 4 : (isArchive ? 1 : 7),
-      topLevelOnly: isArchive,
+      maxDepth: isPrimary ? 1 : 7,
+      topLevelOnly: isPrimary,
       autoBm25: isPrimary,
-      collectAliases: isPrimary || isArchive,
+      collectAliases: isPrimary,
     });
     if (m > maxMtime) maxMtime = m;
   }
@@ -1053,13 +1062,8 @@ function skillPath(name, docs) {
 }
 
 function hint(picked, docs) {
-  const docMap = docs ? new Map(docs.map((d) => [d.name, d])) : null;
-  const items = picked.map((n) => {
-    const d = docMap && docMap.get(n);
-    const sz = d && d.bodyBytes ? ` (${(d.bodyBytes / 1024).toFixed(1)}KB)` : '';
-    return `${(d && d.filePath) || skillPath(n, docs)}${sz}`;
-  });
-  return `Skill router: read ONLY if needed (skip trivial edits): ${items.join(', ')}`;
+  const paths = picked.map(name => skillPath(name, docs));
+  return `If relevant: ${paths.join(', ')}`;
 }
 
 function formatAntigravity(input, docs) {
@@ -1084,6 +1088,7 @@ function audit(dir = SKILLS) {
   catch (e) { console.error(`skill-router audit: cannot read ${dir}: ${e.message}`); process.exit(1); }
   const names = new Set();
   for (const e of entries) {
+    if (e.isFile() && e.name === 'INDEX.md') continue;
     if (!e.isDirectory()) { errors.push(`Non-directory item in skills dir: ${e.name}`); continue; }
     const file = path.join(dir, e.name, 'SKILL.md');
     if (!fs.existsSync(file)) { errors.push(`Missing SKILL.md in ${e.name}`); continue; }
@@ -1108,7 +1113,7 @@ function audit(dir = SKILLS) {
   for (const [, skills] of WEIGHTED_RULES) {
     for (const s of skills) {
       if (!indexedNames.has(s) && !indexedNames.has(normSkillName(s))) {
-        if (OPTIONAL_RULE_SKILLS.has(s)) warnings.push(`Optional/archive rule skill not installed: ${s}`);
+        if (OPTIONAL_RULE_SKILLS.has(s)) warnings.push(`Optional rule skill not installed: ${s}`);
         else errors.push(`Rule references missing skill: ${s}`);
       }
     }
@@ -1378,7 +1383,7 @@ function test() {
   // MAX cap when two strong non-conflicting rules match
   assert.strictEqual(r('stripe frontend with animation and refactor and debug').length, MAX);
 
-  // Archive & new active skill routing when installed in the current home
+  // Library skill routing when installed in the current home
   if (names.has('ast-grep')) {
     has('use ast-grep here', 'ast-grep');
     has('use /ast-grep', 'ast-grep');
@@ -1392,14 +1397,14 @@ function test() {
     has('use fastmcp here', 'fastmcp');
     has('build a python mcp server with @mcp.tool', 'fastmcp');
   }
-  if (names.has('gsd-debug')) {
-    has('use /gsd-debug', 'gsd-debug');
-    has('use $gsd-debug', 'gsd-debug');
-    has('use gsd-debug', 'gsd-debug');
-    has('use /debug', 'gsd-debug');
-    has('use $debug', 'gsd-debug');
-    has('use debug skill', 'gsd-debug');
-    assert.ok(!r('use debug logging to print the variable').includes('gsd-debug'));
+  if (names.has('debug')) {
+    has('use /gsd-debug', 'debug');
+    has('use $gsd-debug', 'debug');
+    has('use gsd-debug', 'debug');
+    has('use /debug', 'debug');
+    has('use $debug', 'debug');
+    has('use debug skill', 'debug');
+    assert.ok(!r('use debug logging to print the variable').includes('debug'));
   }
   if (names.has('windows-powershell-engineering')) {
     has('write a powershell script with pester tests and check $LASTEXITCODE', 'windows-powershell-engineering');

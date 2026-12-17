@@ -49,6 +49,6 @@ Concise prose must never turn into truncated code.
 
 ## 7. Structural Blast-Radius, Co-Change & Freshness Verification (`AI Workflow V3` + `Code Review Graph`)
 
-- **Blast radius & test coverage (`code-review-graph`):** Before editing or reviewing diffs, run `code-review-graph query callers_of "<symbol>"`, `query tests_for "<symbol>"`, and `code-review-graph impact` / `detect-changes` (documented in `skills-archive/hermes/code-review-graph/SKILL.md`) to catch broken callers and untested paths without guessing.
+- **Blast radius & test coverage (`code-review-graph`):** Before editing or reviewing diffs, run `code-review-graph query callers_of "<symbol>"`, `query tests_for "<symbol>"`, and `code-review-graph impact` / `detect-changes` (documented in `skills/code-review-graph/SKILL.md`) to catch broken callers and untested paths without guessing.
 - **Freshness-validated structural evidence (`ai-workflow graph sync`):** AI Workflow V3 checks graph freshness manifests before using CRG evidence in `ai-workflow brief`; stale graphs are never silently trusted.
 - **Co-change reminders & shell-free verification (`ai-workflow`):** `brief` and `verify` surface `co_changed_files` (files historically edited together in Git) so coupled edits aren't forgotten, run check commands without a shell (`ai-workflow verify --check "..." --strict`), and record immutable hash-chained run journals (`replay`).

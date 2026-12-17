@@ -33,7 +33,7 @@ Canonical: `~/.agents/AGENTS.md` (Claude import; Codex/OpenCode/Antigravity hard
 
 ## This machine
 - Check the host OS and shell before running shell-specific commands. Keep work and personal environments strictly isolated when using linked environments or SSH hosts.
-- Skills: `~/.agents/skills` (run `link-agents.ps1` or `link-agents.sh` after edits). Archive: `~/.agents/skills-archive/hermes/INDEX.md` (on demand only).
+- Skills: `~/.agents/skills` (run `link-agents.ps1` or `link-agents.sh` after edits). See `~/.agents/skills/INDEX.md` for the full catalog.
 - RTK: use for noisy CLI output; `rtk proxy <cmd>` for parseable output. In PowerShell skip `rtk ls/grep/wc/tree`.
 - In repos with `ai-workspace/`, prefer per-project `ai-workflow` (V3) MCP (`brief`/`context`/`search`/`compress`); when `code-review-graph` is available, use `ai-workflow graph sync` and `code-review-graph query`/`impact` for callers and blast radius.
 - Skill router runs automatically; fallback `node ~/.agents/scripts/skill-router.js --query "<task>"`. Read `~/.agents/preferences.md` on demand for new stacks, UI without a design system, or PRs.

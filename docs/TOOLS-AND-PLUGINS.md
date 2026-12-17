@@ -1,6 +1,6 @@
 # Companion CLIs, MCP Servers & Plugins
 
-`install.mjs` installs all skills (269 active + 334 top-level archived Hermes by default, or active-only with `--skip-archive`), rules, router, hooks, profiles, and configs using Node.js >= 18 alone. All companion binaries and editor plugins below are **optional**; `install.mjs` detects what is on `PATH` and skips missing optional hooks/MCPs cleanly (no automatic `npm install`). Install any you want so the matching hooks or MCP servers run at full power.
+`install.mjs` installs all 591 unified skills to `~/.agents/skills/<folder>` (unless `--skip-skills` is passed), rules, router, hooks, profiles, and configs using Node.js >= 18 alone. All companion binaries and editor plugins below are **optional**; `install.mjs` detects what is on `PATH` and skips missing optional hooks/MCPs cleanly (no automatic `npm install`). Install any you want so the matching hooks or MCP servers run at full power.
 
 ## 1. Companion CLIs
 
@@ -47,7 +47,7 @@ A Go-first, agent-agnostic control plane powering both the global `shared-contex
   ```
 
 ### Code Review Graph (`code-review-graph` / CRG) — Persistent AST Graph & Blast Radius
-Persistent incremental Tree-sitter knowledge graph for zero-token-waste caller/callee navigation, test-coverage lookups, blast-radius analysis, and diff reviews (documented in `skills-archive/hermes/code-review-graph/SKILL.md`).
+Persistent incremental Tree-sitter knowledge graph for zero-token-waste caller/callee navigation, test-coverage lookups, blast-radius analysis, and diff reviews (documented in `skills/code-review-graph/SKILL.md`).
 
 - **Install:**
   ```bash
@@ -71,7 +71,7 @@ npm install -g @colbymchenry/codegraph
 - **Verify:** `codegraph --version`.
 
 ### Optional CLIs (For Specific Skills)
-- **`ast-grep`** (required by `skills-archive/hermes/ast-grep`, routed on demand via `use ast-grep` when the archive is installed; the 50 MB `sg.exe` binary is excluded from Git):
+- **`ast-grep`** (required by `skills/ast-grep`, routed on demand via `use ast-grep`; the 50 MB `sg.exe` binary is excluded from Git):
   - Windows: `winget install ast-grep.ast-grep`
   - macOS / Linux: `brew install ast-grep`
   - npm: `npm install -g @ast-grep/cli`
@@ -102,5 +102,5 @@ cd ~/.config/opencode && npm install
 
 ## 4. Codex & Antigravity Plugins
 
-- **Codex (`configs/codex/config.toml`):** Keeps `ponytail` and `i-have-adhd` marketplaces registered (disabled by default to save prompt overhead). `install.mjs` and `link-agents` strip any legacy `# BEGIN MANAGED SKILLS` ... `# END MANAGED SKILLS` disabled block so all 269 active library skills remain accessible in Codex & T3 Code while `hooks.json` routes skills dynamically on demand.
+- **Codex (`configs/codex/config.toml`):** Keeps `ponytail` and `i-have-adhd` marketplaces registered (disabled by default to save prompt overhead). `install.mjs` and `link-agents` strip any legacy `# BEGIN MANAGED SKILLS` ... `# END MANAGED SKILLS` disabled block so all 591 library skills remain accessible in Codex & T3 Code while `hooks.json` routes skills dynamically on demand.
 - **Antigravity / Gemini (`configs/gemini/`):** Enables the `dev-efficiency` plugin (`~/.gemini/config/plugins/dev-efficiency/`) alongside `swarm`, wiring canonical `AGENTS.md` (hardlink), `skill-router.js --antigravity` (`PreInvocation`), and Windows-safe `rtk-antigravity-hook.js` (`PreToolUse`).
