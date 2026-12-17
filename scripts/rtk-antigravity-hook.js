@@ -26,6 +26,14 @@ function main() {
   }
 
   const cmd = String(input?.toolCall?.args?.CommandLine || '').trim();
+  // Profiles use this narrow mode to preserve branch, rebase and conflict details.
+  if (process.argv.includes('--status-only')) {
+    if (cmd !== 'git status') return allow();
+    process.stdout.write(JSON.stringify({
+      decision: 'allow', overwrite: { CommandLine: 'git -c advice.statusHints=false status' },
+    }));
+    return;
+  }
   if (!cmd || /[;|&><`\r\n]|\$\(/.test(cmd)) {
     allow();
     return;

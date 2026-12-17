@@ -193,14 +193,30 @@ test('T3 replay messages leave the first live skill hint available', () => {
     const opts = { env: iso.env, host, session: 'replay-test' };
     for (const header of [
       'Context handoff (full_thread_summary):\nProvider context handoff. Thread: abc',
+      'Context handoff (delta_since_target_last_seen):\nProvider context handoff. Thread: abc',
       '[Historical user; user_message; thread=abc; status=completed]',
       'Delegated task node:delegated-task:a in child thread thread:delegated-task:b (Review) [completed]:',
+      'Delegated task node:delegated-task:a (Remote Task) [completed]:',
       'Delegated task node:delegated-task:a in child thread thread:delegated-task:b [failed]:',
     ]) {
       const result = runRouterJson(routerPath, header + '\nreview this PR and use /modernize', opts);
       assert.deepEqual(result.skills, []);
       assert.equal(result.hint, '');
     }
+    // Handoff with a live User message tail routes only the tail, ignoring historical skill mentions
+    const handoffWithTail = runRouterJson(
+      routerPath,
+      'Context handoff (delta_since_target_last_seen):\nProvider context handoff. Thread: abc\n[Historical assistant]\nMentioned skill-creator and /pptx\n\nUser message:\nwhat is kubernetes',
+      opts
+    );
+    assert.deepEqual(handoffWithTail.skills, []);
+    assert.equal(handoffWithTail.hint, '');
+    const handoffWithRealSkill = runRouterJson(
+      routerPath,
+      'Context handoff (delta_since_target_last_seen):\nProvider context handoff. Thread: abc\n[Historical assistant]\nMentioned /pptx\n\nUser message:\n/modernize',
+      { ...opts, session: 'replay-handoff-tail' }
+    );
+    assert.deepEqual(handoffWithRealSkill.skills, ['modernize']);
     assert.deepEqual(runRouterJson(routerPath, '/modernize', opts).skills, ['modernize']);
   }
 });
@@ -336,4 +352,12 @@ test('Antigravity routes changed inputs and deduplicates repeated model steps', 
   assert.equal(invoke(1, '/ast-grep'), undefined);
   assert.match(invoke(2, '/modernize'), /modernize\/SKILL.md/);
   assert.match(invoke(3, '/ast-grep'), /ast-grep\/SKILL.md/);
+});
+
+test('no-tool instructions suppress automatic hints but keep explicit requests', () => {
+  const query = prompt => runRouterJson(routerPath, prompt, { env:iso.env, host:'antigravity' });
+  assert.equal(query('Benchmark. Without tools, reply with 42.').hint, '');
+  assert.equal(query('Do not use any tools. Explain benchmark results.').hint, '');
+  assert.ok(query('Benchmark this API').skills.includes('performance-engineering'));
+  assert.ok(query('No tools. Use /ast-grep').skills.includes('ast-grep'));
 });

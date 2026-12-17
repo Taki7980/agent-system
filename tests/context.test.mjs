@@ -56,3 +56,54 @@ test('dashboard counts overlapping snapshots once and only the first input per s
     assert.doesNotMatch(out,/private-/);
   } finally { iso.cleanup(); }
 });
+test('folded logs expand to the original ordered lines across batch boundaries', () => {
+  const block = ['retry request to service', '  waiting for build output', '  timeout after 500ms'];
+  const source = ['start', ...Array(100).fill(block).flat(), 'ERROR code 2',
+    ...Array(25).fill(block).flat(), '[previous 3 lines repeated 4 more times]',
+    String.raw`\path`, '', ...block.slice(0, 2), 'ERROR code 3'];
+  const output = run('context.mjs', 'logs', source.join('\n'));
+  assert.match(output, /previous 3 lines repeated/);
+  assert.ok(output.length < source.join('\n').length / 4);
+  const expanded = [];
+  for (const line of output.split('\n')) {
+    const m = line.match(/^\[previous (?:line|(\d+) lines) repeated (\d+) more times\]$/);
+    if (!m) expanded.push(line.replace(/^\\/, ''));
+    else {
+      const prev = expanded.slice(-Number(m[1] || 1));
+      for (let n = 0; n < Number(m[2]); n++) expanded.push(...prev);
+    }
+  }
+  assert.deepEqual(expanded, source);
+});
+
+test('bounded pages reconstruct UTF-8, CRLF and literal cursor lines exactly', () => {
+  const iso = createIsolatedHome('page-test-');
+  try {
+    const file = path.join(iso.homeDir, 'log.txt');
+    const input = 'x'.repeat(467) + '🌐\r\nnext=2\n' + 'हिन्दी'.repeat(82) + '\nend';
+    fs.writeFileSync(file, input);
+    let offset = 0, output = '';
+    while (offset < Buffer.byteLength(input)) {
+      const result = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../scripts/context.mjs'), 'page', file, String(offset)]);
+      assert.equal(result.status, 0, result.stderr.toString());
+      assert.ok(result.stdout.length <= 500);
+      const page = result.stdout.toString();
+      const header = page.slice(0, page.indexOf('\n'));
+      output += page.slice(page.indexOf('\n') + 1);
+      if (header === 'end') break;
+      const next = Number(header.split('=')[1]);
+      assert.ok(next > offset);
+      offset = next;
+    }
+    assert.equal(output, input);
+  } finally { iso.cleanup(); }
+});
+
+test('profile hook changes only bare git status', () => {
+  const check = CommandLine => JSON.parse(run('rtk-antigravity-hook.js', '--status-only',
+    JSON.stringify({toolCall:{args:{CommandLine}}})));
+  assert.equal(check('git status').overwrite.CommandLine, 'git -c advice.statusHints=false status');
+  for (const cmd of ['git push', 'git status --porcelain', 'git status | more', 'git diff', 'rtk git status']) {
+    assert.deepEqual(check(cmd), {decision:'allow'});
+  }
+});

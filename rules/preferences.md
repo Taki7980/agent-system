@@ -28,3 +28,11 @@ Replace with your name, GitHub handle, and personal notes. Values simple systems
 - PR description: problem, solution, key implementation notes, verification actually run.
 - Mention the model/harness only when known.
 - When addressing review or CI feedback, verify each finding against current code and the latest run; dismiss false positives with evidence.
+
+## Machine & tooling (on demand)
+- Sync rules/skills after editing `~/.agents/`: `pwsh -File ~/.agents/link-agents.ps1` (Windows) or `bash ~/.agents/link-agents.sh` (macOS/Linux).
+- Skill router fallback: `node ~/.agents/scripts/skill-router.js --query "<task>"`.
+- Repetitive logs, bounded file pages, and incremental agent handoffs: `node ~/.agents/scripts/context.mjs --help`.
+- RTK: use for noisy CLI output; `rtk proxy <cmd>` for parseable output; skip `rtk ls/grep/wc/tree` in PowerShell.
+- `shared-context` MCP (`~/.agents/shared-context`): on personal work, run `memory_search` once; after verified decision/fix/preference, `memory_add` one compact personal fact (never work data, secrets, logs, or TODOs).
+- Repos with `ai-workspace/`: prefer per-project `ai-workflow` (V3) MCP (`brief`/`context`/`search`/`compress`); when `code-review-graph` is available, use `ai-workflow graph sync` and `code-review-graph query`/`impact`.

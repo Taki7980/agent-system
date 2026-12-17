@@ -52,6 +52,21 @@ test('fresh default install + verify succeeds in isolated temp home with spaces'
     const profile = path.join(profiles, 'test/config');
     const custom = path.join(profiles, 'custom/config/skills');
     for (const dir of [base, library, profile, custom]) fs.mkdirSync(dir, {recursive:true});
+    const system = path.join(iso.homeDir, '.codex/skills/.system');
+    for (const name of ['unique-route-test', 'ast-grep', 'only-manual']) {
+      const dir = path.join(system, name);
+      fs.mkdirSync(dir, {recursive:true});
+      const manual = name === 'only-manual' ? 'disable-model-invocation: true\n' : '';
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: ' + name + '\n' + manual + 'description: Routing fixture\n---\n');
+    }
+    const pdf = path.join(system, 'pdf/SKILL.md');
+    const original = '---\nname: pdf\ndescription: Long original description\n---\nKeep this exact text.';
+    fs.mkdirSync(path.dirname(pdf), {recursive:true});
+    fs.writeFileSync(pdf, original);
+    const synced = path.join(iso.homeDir, '.claude/skills/synced/group/unique-bench');
+    fs.mkdirSync(synced, {recursive:true});
+    fs.writeFileSync(path.join(synced, 'SKILL.md'), '---\nname: unique-bench\ndescription: Routing fixture\n---\n');
+    fs.writeFileSync(path.join(profile, 'hooks.json'), JSON.stringify({custom:{enabled:true}}));
     const linkType = process.platform === 'win32' ? 'junction' : 'dir';
     fs.symlinkSync(library, path.join(base, 'skills'), linkType);
     fs.symlinkSync(path.join(base, 'skills'), path.join(profile, 'skills'), linkType);
@@ -71,12 +86,34 @@ test('fresh default install + verify succeeds in isolated temp home with spaces'
     }
     assert.equal(fs.readFileSync(path.join(custom, 'keep.txt'), 'utf8'), 'keep');
     assert.equal(assertValidJsonNoPlaceholders(path.join(profile, 'skills.json')).entries[0].path, 'custom');
+    const hooks = assertValidJsonNoPlaceholders(path.join(profile, 'hooks.json'));
+    assert.equal(hooks.custom.enabled, true);
+    assert.ok(hooks['agent-status'].PreToolUse[0].hooks[0].command.endsWith('--status-only'));
+    assert.ok(hooks['skill-router'].PreInvocation[0].command.includes('--antigravity'));
+    const registered = dir => assertValidJsonNoPlaceholders(path.join(dir,'skills.json')).entries.some(e => e.path.includes('unique-bench'));
+    assert.ok(registered(base));
+    assert.ok(!registered(profile));
+    const native = () => assertValidJsonNoPlaceholders(path.join(profile, 'skills.json')).entries.map(e => e.path);
+    const root = system.replaceAll('\\', '/');
+    assert.ok(!native().includes(root));
+    assert.ok(!native().includes(root + '/unique-route-test/SKILL.md'));
+    assert.ok(native().includes(root + '/only-manual/SKILL.md'));
+    assert.ok(native().includes(root + '/ast-grep/SKILL.md'));
+    const pointer = native().find(f => f.endsWith('/skill-index/codex/pdf/SKILL.md'));
+    assert.ok(pointer);
+    assert.ok(fs.readFileSync(pointer, 'utf8').includes(pdf.replaceAll('\\', '/')));
+    assert.equal(fs.readFileSync(pdf, 'utf8'), original);
     const sync = path.join(iso.homeDir, '.agents/scripts/antigravity-skills.mjs');
     assert.equal(runNode(sync, [], {env:iso.env}).status, 0);
     fs.symlinkSync(library, path.join(base, 'skills'), linkType);
     const cfg = path.join(profile, 'config.json');
     fs.writeFileSync(cfg, JSON.stringify({plugins:{'dev-efficiency':{enabled:false}}}));
     assert.notEqual(runNode(sync, [], {env:iso.env}).status, 0);
+    assert.ok(registered(profile));
+    assert.ok(!native().includes(pointer));
+    assert.ok(fs.existsSync(pdf));
+    assert.ok(native().includes(root));
+    assert.ok(!native().includes(root + '/only-manual/SKILL.md'));
     assert.ok(fs.lstatSync(path.join(base, 'skills')).isSymbolicLink());
     fs.writeFileSync(cfg, '{}');
     assert.equal(runNode(sync, [], {env:iso.env}).status, 0);

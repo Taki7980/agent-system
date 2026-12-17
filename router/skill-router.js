@@ -275,6 +275,9 @@ const WEIGHTED_RULES = [
   [/\bstripe\b.*\b(checkout|payment|billing|connect|webhook|subscription|sdk|api|integrat\w*|upgrade|cli|project|app)\b|\b(checkout|payment|billing|connect|subscription|integrat\w*)\b.*\bstripe\b/i, ['stripe-best-practices'], 15],
   [/\bstripe\b/i, ['stripe-best-practices'], 10],
 
+  // Token & context optimization
+  [/\b(token|context)\s+(saving|budget|overhead|optimi[sz]\w*|reduc\w*|cut\w*|bloat)\b|\b(save|reduce|cut|optimi[sz]\w*)\b.*\b(tokens?|context)\b/i, ['token-saver-workflow'], 14],
+
   // Security & Auth
   [/\b(pentest\w*|penetration test\w*|owasp|vulnerabilit\w+|security (scan|test|audit)\w*)\b/i, ['find-security-vulnerabilities-in-code', 'owasp-top-10-testing'], 16],
   [/\b(oauth2?|oidc|jwt|rbac|abac|authn|authz|authentication|authorization|csrf|xss|sqli|sql injection|command injection|ssrf|idor|bola|session security|password hash\w*|security harden\w*|input sanitiz\w*|csp header)\b/i, ['appsec-auth'], 15],
@@ -903,10 +906,25 @@ function detectRepoBoosts(cwd) {
 
 // T3 replays these as separate messages. Routing them can consume a session's
 // first hint before the user actually asks for that skill.
-const T3_REPLAY = /^(?:Context handoff \(full_thread_summary\):\s*Provider context handoff\. Thread:|\[Historical user; user_message; thread=|Delegated task node:delegated-task:\S+ in child thread thread:delegated-task:\S+ (?:\([^\r\n]*\) )?\[(?:completed|failed|cancelled|canceled)\]:)/;
+const T3_HANDOFF = /^Context handoff \([^)\r\n]+\):\s*Provider context handoff\. Thread:/;
+const T3_REPLAY = /^(?:\[Historical user; user_message; thread=|Delegated task node:delegated-task:\S+ (?:in child thread thread:delegated-task:\S+ )?(?:\([^\r\n]*\) )?\[(?:completed|failed|cancelled|canceled)\]:)/;
+
+function unwrapT3Prompt(prompt) {
+  const trimmed = String(prompt || '').trimStart();
+  if (!trimmed || T3_REPLAY.test(trimmed)) return '';
+  if (T3_HANDOFF.test(trimmed)) {
+    const marker = /\r?\nUser message:\r?\n/g;
+    let lastEnd = -1;
+    let m;
+    while ((m = marker.exec(trimmed)) !== null) lastEnd = m.index + m[0].length;
+    return lastEnd >= 0 ? trimmed.slice(lastEnd).trim() : '';
+  }
+  return prompt;
+}
 
 function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
-  if (!prompt || T3_REPLAY.test(prompt.trimStart())) {
+  prompt = unwrapT3Prompt(prompt);
+  if (!prompt) {
     return { cleaned: '', pureQuestion: false, boosts: {}, picked: [], candidates: [] };
   }
   const { docMap, commands, autoDocs, bm25Meta } = getIndexMeta(docs);
@@ -951,6 +969,10 @@ function scorePrompt(prompt, docs, host = 'claude', cwd = '') {
   }
 
   const hasExplicit = [...candidates.values()].some((c) => c.explicit);
+  // An automatic skill hint would require a file read the user has ruled out.
+  if (!hasExplicit && /(?:^|[.!?]\s+)(?:without (?:using )?(?:any )?tools?[, ]|(?:do not|don't) (?:use|call) (?:any )?tools?\b|no tools?[.!,:])/i.test(cleaned)) {
+    return { cleaned, pureQuestion: false, boosts, picked: [], candidates: [] };
+  }
   const pureQuestion = !hasExplicit && isPureQuestion(cleaned);
   if (pureQuestion) {
     return { cleaned, pureQuestion: true, boosts, picked: [], candidates: [] };
