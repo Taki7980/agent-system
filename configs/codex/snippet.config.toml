@@ -1,0 +1,5 @@
+# For self-contained prompts only. Use the default profile for repository work.
+[features]
+apps = false
+multi_agent = false
+shell_tool = false

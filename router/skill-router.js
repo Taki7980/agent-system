@@ -1109,12 +1109,16 @@ function skillPath(name, docs) {
 function hint(picked, docs, prompt = '') {
   // Keep structured results intact when a caller already supplied the exact path.
   const supplied = prompt.replace(/\\/g, '/');
-  const paths = picked.map(name => skillPath(name, docs)).filter(file => {
+  const home = HOME_DIR.replace(/\\/g, '/') + '/';
+  const display = file => file.startsWith(home) ? '~/' + file.slice(home.length) : file;
+  const absent = file => {
     const at = supplied.indexOf(file);
     if (at < 0) return true;
     return !/(?:^|[\s("'\x60])$/.test(supplied.slice(0, at)) ||
       !/^(?:$|[\s)"'\x60,;])/.test(supplied.slice(at + file.length));
-  });
+  };
+  const paths = picked.map(name => skillPath(name, docs))
+    .filter(file => absent(file) && absent(display(file))).map(display);
   if (!paths.length) return '';
   if (paths.length > 1) {
     const root = path.posix.dirname(path.posix.dirname(paths[0])) + '/';
@@ -1129,7 +1133,7 @@ function formatAntigravity(input, docs) {
   const prompt = typeof input.lastUserInput === 'string' ? input.lastUserInput : '';
   if (!prompt) return {};
   const cwd = input.cwd || (Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : '') || '';
-  const allDocs = cwd ? buildIndex(SKILLS, true, cwd) : docs;
+  const allDocs = cwd ? buildIndex(SKILLS, true, cwd, docs) : docs;
   const agent = input.agent || input.agent_type || input.subagent_type || input.role || '';
   const sessionKey = agent ? `antigravity:${agent}` : 'antigravity';
   let picked = route(prompt, allDocs, 'antigravity', cwd);
@@ -1378,6 +1382,12 @@ function test() {
   assert.deepStrictEqual(r('downstream stripe times out under traffic spikes'), ['resilience-patterns']);
 
   // Exact-path hint check (no <name> placeholder)
+  const local = [{name: 'example', filePath: HOME_DIR.replaceAll('\\', '/') + '/.agents/skills/example/SKILL.md'}];
+  const short = '~/.agents/skills/example/SKILL.md';
+  assert.ok(hint(['example'], local).includes(short));
+  assert.strictEqual(hint(['example'], local, 'Use ' + short), '');
+  assert.strictEqual(hint(['example'], local, local[0].filePath), '');
+  assert.ok(hint(['example'], local, short + '.backup'));
   const sampleHint = hint(['database-engineering'], docs);
   assert.ok(sampleHint.includes('database-engineering/SKILL.md') && !sampleHint.includes('<name>'));
 
@@ -1542,7 +1552,7 @@ function main() {
     agent ||= stdinInput.agent || stdinInput.agent_type || stdinInput.subagent_type || stdinInput.role || '';
   }
 
-  const docs = buildIndex(SKILLS, true, cwd);
+  const docs = buildIndex(SKILLS, true, opts.antigravity ? '' : cwd);
   if (opts.bench) { bench(docs); return; }
 
   if (opts.antigravity) {
@@ -1572,7 +1582,9 @@ function main() {
     return;
   }
 
-  const sessionHost = agent ? `${opts.host}:${agent}` : opts.host;
+  // A workspace override may have the same name but different instructions.
+  const scope = cwd ? crypto.createHash('sha256').update(path.resolve(cwd)).digest('hex').slice(0, 16) : '';
+  const sessionHost = [opts.host, agent, scope].filter(Boolean).join(':');
   const res = scorePrompt(prompt, docs, opts.host, cwd);
   const picked = dedupeForSession(res.picked, sessionHost, sessionId);
 

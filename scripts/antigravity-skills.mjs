@@ -111,7 +111,8 @@ export function syncAntigravity(home) {
         continue;
       }
       if (typeof hint === 'string' && hint.startsWith('If relevant: ') && !hint.includes(', ')) {
-        const routedFile = hint.slice('If relevant: '.length).trim();
+        const shown = hint.slice('If relevant: '.length).trim();
+        const routedFile = shown.startsWith('~/') ? path.join(home, shown.slice(2)) : shown;
         if (fs.existsSync(routedFile) && fs.readFileSync(routedFile, 'utf8') === fs.readFileSync(file, 'utf8')) {
           routable.add(file);
         }

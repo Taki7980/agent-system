@@ -53,7 +53,7 @@ test('explicit ast-grep routes to flat .agents/skills/ast-grep/SKILL.md', () => 
       out.paths.some((p) => toForwardSlash(p).startsWith(iso.homeFwd) && toForwardSlash(p).endsWith(expectedSuffix)),
       `Expected path ending with ${expectedSuffix} inside ${iso.homeFwd}, got ${JSON.stringify(out.paths)}`
     );
-    assert.equal(out.hint, 'If relevant: ' + out.paths.join(', '));
+    assert.equal(out.hint, 'If relevant: ' + out.paths.map(p => toForwardSlash(p).replace(iso.homeFwd + '/', '~/')).join(', '));
     assert.ok(out.hint.includes('.agents/skills/ast-grep/SKILL.md'));
     assert.equal(out.hint.includes('skills-archive'), false, `Unexpected archive reference in hint: ${out.hint}`);
   }
@@ -171,10 +171,12 @@ test('supplied exact skill paths only suppress redundant text', () => {
   const result = query('use /modernize from ' + file);
   assert.deepEqual(result.paths, [file]);
   assert.equal(result.hint, '');
-  assert.ok(query('use /modernize from ' + file + '.bak').hint.includes(file));
+  const short = '~/.agents/skills/modernize/SKILL.md';
+  assert.equal(query('use /modernize from ' + short).hint, '');
+  assert.ok(query('use /modernize from ' + file + '.bak').hint.includes(short));
   const mixed = query('use /modernize and /council from ' + file);
   assert.match(mixed.hint, /council\/SKILL.md/);
-  assert.ok(!mixed.hint.includes(file));
+  assert.ok(!mixed.hint.includes('modernize/SKILL.md'));
 });
 
 test('multi-skill hints preserve every path with one shared root', () => {
@@ -182,7 +184,7 @@ test('multi-skill hints preserve every path with one shared root', () => {
     const out = runRouterJson(routerPath, 'use /modernize and /full-send and /council', { env: iso.env, host });
     assert.equal(out.paths.length, 3);
     const root = toForwardSlash(iso.homeDir) + '/.agents/skills/';
-    const prefix = 'If relevant under ' + root + ': ';
+    const prefix = 'If relevant under ~/.agents/skills/: ';
     assert.ok(out.hint.startsWith(prefix));
     assert.deepEqual(out.hint.slice(prefix.length).split(', ').map(file => root + file), out.paths);
   }

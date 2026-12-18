@@ -670,6 +670,10 @@ function main() {
       warnings.push('codegraph binary not found: skipped registering codegraph MCP in ~/.codex/config.toml (install via `npm i -g @colbymchenry/codegraph` then re-run).');
     }
     const codexTomlTmpl = filterCodexTomlMcp(rawCodexTomlTmpl, omittedCodexMcp);
+    const snippetPath = path.join(HOME_DIR, '.codex', 'snippet.config.toml');
+    if (!fs.existsSync(snippetPath)) {
+      copyFileSafe(path.join(REPO_ROOT, 'configs', 'codex', 'snippet.config.toml'), snippetPath, { dryRun: opts.dryRun });
+    }
     const codexTomlPath = path.join(HOME_DIR, '.codex', 'config.toml');
     let finalToml = !opts.forceConfigs && fs.existsSync(codexTomlPath)
       ? mergeCodexToml(fs.readFileSync(codexTomlPath, 'utf8'), codexTomlTmpl)

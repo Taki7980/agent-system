@@ -6,6 +6,15 @@ Includes **591 unified skills** under `skills/<folder>` (installed to `~/.agents
 
 ---
 
+## Reducing context use
+
+- The router shortens home paths to `~/` in hints while keeping resolved paths in structured output. It skips paths already in the prompt and tracks repeated suggestions separately per workspace. Across ten sample prompts per host on Claude Code, Codex, OpenCode and Antigravity, total hint size per host fell from 458 to 388 bytes (15.3%). All 40 selections and resolved paths matched.
+- From the project root, run `python ~/.agents/scripts/source-slice.py module.py function_name` to read a complete top-level definition without importing the file. Check callers and dependencies separately. The helper rejects missing or ambiguous names.
+- The Codex installer adds an optional [snippet profile](configs/codex/snippet.config.toml) if absent. Use `codex exec -p snippet` for self-contained prompts. It disables apps, subagents and shell tools. Keep the default profile for repository work.
+- For related read-only questions, keep sources and answers separate within a single request. Split the request when scope is unclear. [AI Workflow V3](https://github.com/Taki7980/Ai-workflow-V3#retrieval-and-quality-benchmarks) also emits compact CLI JSON by default.
+
+In a local experiment with the snippet flags, three injected CPython repairs used 34,335 input tokens versus 38,979 with standard tools (11.9% fewer). Both passed 31/31 checks. This small trial measures Codex only. Removing comments and docstrings left one Gemini repair unverified, so the source helper preserves them within definitions.
+
 ## Quick Start
 
 Requires **Node.js >= 18**. The core installer, verifier, skill router, and memory scripts use Node.js built-ins only — **no `npm install` is run automatically**.

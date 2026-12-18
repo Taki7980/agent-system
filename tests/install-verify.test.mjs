@@ -188,6 +188,8 @@ test('fresh default install + verify succeeds in isolated temp home with spaces'
 
     for (const textFile of [
       path.join(iso.homeDir, '.codex', 'config.toml'),
+      path.join(iso.homeDir, '.codex', 'snippet.config.toml'),
+      path.join(iso.homeDir, '.agents', 'scripts', 'source-slice.py'),
       path.join(iso.homeDir, '.config', 'opencode', 'opencode.jsonc'),
       path.join(iso.homeDir, '.rtk', 'filters.toml'),
     ]) {

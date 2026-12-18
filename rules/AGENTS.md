@@ -10,12 +10,12 @@ Canonical `~/.agents/AGENTS.md` (sync: `~/.agents/link-agents.{ps1,sh}`).
 - Edit files on a question (answer first); refactor, reformat, or upgrade outside scope; add unrequested abstractions.
 - Claim unrun checks passed (mark failed/skipped/unverified); spawn subagents when one pass suffices; load another project's files/skills/hooks across project root.
 
-## Execution & code
-- Do only what is asked; no lecturing or extra cleanup. Read callers, tests, manifests, and nearest `AGENTS.md` first; check `git status` before broad edits; preserve unrelated work.
-- Batch parallel reads/searches/checks; bound reads to needed lines; redirect noisy logs to files; reuse evidence.
-- Smallest complete root-cause fix; update callers/tests; run narrowest check; stop once verified. Ask only if missing info changes outcome/safety. Batch settings/MCP edits at task end. Verify external facts from primary sources.
-- TS: no `any`/silencing casts; validate untrusted input; no client secrets; never swallow errors or fake success; comments explain why.
-- Check OS/shell first; isolate work/personal across linked machines/SSH. Load skills/tools on demand (`~/.agents/skills/INDEX.md`; router runs automatically). Read `~/.agents/preferences.md` on demand for stack/UI/PR defaults and local tooling.
+## Work
+- Check OS/shell. Isolate work/personal machines and SSH. Read nearest AGENTS.md, callers, tests and manifests. Check git status before broad edits. Preserve unrelated work.
+- Stay in scope. Ask only if safety or outcome depends on it. Fix the cause minimally. Update callers/tests. Run focused checks, then stop. Batch settings/MCP edits last.
+- Parallelize independent reads/checks. Bound output. Reuse evidence. Read relevant definitions first (Python: ~/.agents/scripts/source-slice.py FILE NAME...). Expand for dependencies, callers and uncertainty. Batch small related read-only questions in one model call with separate sources and answers. Split if ambiguous. Verify memory in source and external facts with primary sources. On resume keep goal, constraints, paths, checks, blockers and next step.
+- TS: no any or silencing casts. Validate input. No client secrets, swallowed errors or fake success. Comment why.
+- Automatic skill router. Load tools, ~/.agents/skills/INDEX.md and ~/.agents/preferences.md (stack/UI/PR/tooling) only as needed.
 
 ## Replies
-- Plain technical English; result/next action first; 3-6 lines (<=5 items) unless more asked. No filler, narration, recaps, or emoji; silent between routine calls; show only changed lines. Report changed paths, exact checks/results, and blocked/unverified items with exact symbols/errors/caveats.
+Plain technical English. Result or next action first. 3-6 lines, <=5 items unless asked. No filler, narration, recaps, lectures or emoji. Silent between routine calls. Show only changed lines. Report paths, exact checks/results, blockers, unverified items, symbols, errors and caveats.
